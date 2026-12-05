@@ -1,0 +1,79 @@
+name: Build Android & iOS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build_android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.0'
+          channel: 'stable'
+      - name: Ensure Android platform files exist
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --org com.endurance.ai --platforms=android .
+          fi
+          flutter pub get
+      - name: Build Android APK
+        run: flutter build apk --debug
+      - name: Prepare Release Assets
+        run: |
+          cp build/app/outputs/flutter-apk/app-debug.apk EnduranceAI-latest.apk
+          printf '{"versionCode":%s,"versionName":"1.%s","apkUrl":"https://github.com/%s/releases/download/latest/EnduranceAI-latest.apk"}\n' \
+            "${GITHUB_RUN_NUMBER}" "${GITHUB_RUN_NUMBER}" "${GITHUB_REPOSITORY}" > version.json
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EnduranceAI-Android-APK
+          path: EnduranceAI-latest.apk
+      - name: Publish Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build (v1.${{ github.run_number }})
+          make_latest: true
+          files: |
+            EnduranceAI-latest.apk
+            version.json
+
+  build_ios:
+    name: Build iOS Unsigned IPA
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.0'
+          channel: 'stable'
+      - name: Ensure iOS platform files exist
+        run: |
+          if [ ! -d "ios" ]; then
+            flutter create --org com.endurance.ai --platforms=ios .
+          fi
+          flutter pub get
+      - name: Build iOS Runner (No Codesign)
+        run: flutter build ios --release --no-codesign
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r EnduranceAI-iOS-unsigned.ipa Payload
+      - name: Upload iOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EnduranceAI-iOS-IPA
+          path: EnduranceAI-iOS-unsigned.ipa
