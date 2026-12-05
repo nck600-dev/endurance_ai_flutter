@@ -30,7 +30,7 @@ class _FeedScreenState extends State<FeedScreen> {
   Future<void> _syncNow() async {
     setState(() => _loading = true);
     try {
-      final msg = await StravaService.syncActivities(pages: 2);
+      final msg = await StravaService.syncActivities(pages: 5);
       await _loadLocal();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));

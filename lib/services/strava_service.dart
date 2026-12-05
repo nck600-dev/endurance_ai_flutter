@@ -101,6 +101,7 @@ class StravaService {
       final old = map[r.id];
       if (old != null) {
         map[r.id] = r.copyWith(
+          date: r.date.isNotEmpty ? r.date : old.date,
           type: r.type,
           paceOrSpeed: r.paceOrSpeed,
           elevGain: r.elevGain.isNotEmpty ? r.elevGain : old.elevGain,
@@ -121,7 +122,7 @@ class StravaService {
     await prefs.setString(_cacheKey, jsonEncode(merged.map((e) => e.toJson()).toList()));
   }
 
-  static Future<String> syncActivities({int pages = 2}) async {
+  static Future<String> syncActivities({int pages = 5}) async {
     final prefs = await SharedPreferences.getInstance();
     final cookie = prefs.getString(_cookieKey) ?? '';
     final token = prefs.getString(_tokenKey) ?? '';
@@ -134,7 +135,7 @@ class StravaService {
 
     if (token.isNotEmpty) {
       final res = await http.get(
-        Uri.parse('https://www.strava.com/api/v3/athlete/activities?per_page=60'),
+        Uri.parse('https://www.strava.com/api/v3/athlete/activities?per_page=150'),
         headers: {'Authorization': 'Bearer $token'},
       );
       if (res.statusCode != 200) {
@@ -310,7 +311,7 @@ class StravaService {
     if (iso != null) return iso.group(1)!;
     final epoch = int.tryParse(raw);
     if (epoch != null) {
-      final dt = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
+      final dt = DateTime.fromMillisecondsSinceEpoch(epoch * 1000, isUtc: true);
       return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
     }
     final now = DateTime.now();

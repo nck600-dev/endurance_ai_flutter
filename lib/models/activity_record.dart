@@ -59,6 +59,7 @@ class ActivityRecord {
   bool get isRun => !isRide && (type.toLowerCase().contains('run') || type.contains('跑'));
 
   ActivityRecord copyWith({
+    String? date,
     String? type,
     String? paceOrSpeed,
     String? elevGain,
@@ -72,7 +73,7 @@ class ActivityRecord {
   }) {
     return ActivityRecord(
       id: id,
-      date: date,
+      date: date ?? this.date,
       type: type ?? this.type,
       name: name,
       distKm: distKm,

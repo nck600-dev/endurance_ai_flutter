@@ -259,12 +259,13 @@ class _StravaWebLoginPageState extends State<StravaWebLoginPage> {
           onPageFinished: (String url) async {
             if (url.contains('strava.com/dashboard') || url.contains('strava.com/athlete/training')) {
               await _controller.runJavaScript('''
-                Promise.all([
-                  fetch('/athlete/training_activities?page=1&per_page=50', { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(r => r.json()),
-                  fetch('/athlete/training_activities?page=2&per_page=50', { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } }).then(r => r.json()).catch(() => ({models: []}))
-                ])
-                .then(([p1, p2]) => {
-                  const all = [...(p1.models || []), ...(p2.models || [])];
+                Promise.all([1, 2, 3, 4].map(p =>
+                  fetch('/athlete/training_activities?page=' + p + '&per_page=50', { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+                    .then(r => r.json())
+                    .catch(() => ({models: []}))
+                ))
+                .then(pages => {
+                  const all = pages.flatMap(x => x.models || []);
                   StravaBridge.postMessage(JSON.stringify({ models: all, cookie: document.cookie }));
                 })
                 .catch(err => console.log(err));
