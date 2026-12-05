@@ -27,6 +27,7 @@ jobs:
           if [ ! -d "android" ]; then
             flutter create --org com.endurance.ai --platforms=android .
           fi
+          python3 scripts/configure_platforms.py --android
           flutter pub get
       - name: Build Android APK
         run: flutter build apk --debug
@@ -64,6 +65,7 @@ jobs:
           if [ ! -d "ios" ]; then
             flutter create --org com.endurance.ai --platforms=ios .
           fi
+          python3 scripts/configure_platforms.py --ios
           flutter pub get
       - name: Build iOS Runner (No Codesign)
         run: flutter build ios --release --no-codesign
