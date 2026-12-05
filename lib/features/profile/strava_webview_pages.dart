@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -117,12 +118,22 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
 
   String _currentUrl = 'https://www.strava.com/login';
   bool _syncing = false;
+  Completer<String>? _bridgeCompleter;
 
   @override
   void initState() {
     super.initState();
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        'StravaSyncBridge',
+        onMessageReceived: (message) {
+          final completer = _bridgeCompleter;
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(message.message);
+          }
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (url) {
@@ -137,44 +148,121 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
 
   Future<void> _captureCookieAndSync() async {
     setState(() => _syncing = true);
+    final completer = Completer<String>();
+    _bridgeCompleter = completer;
+
     try {
-      // 1. 擷取可用之 document.cookie（供後續快速檢查）
-      final rawCookie = await _controller.runJavaScriptReturningResult(
-        'document.cookie',
+      // 使用 JavaScriptChannel 非同步回傳，避免 Android WebView evaluateJavascript 無法 await Promise 的問題
+      await _controller.runJavaScript('''
+        (async function() {
+          const result = { status: 0, cookie: document.cookie || '', body: '', error: '' };
+          try {
+            const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+            const csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
+            const headers = {
+              'X-Requested-With': 'XMLHttpRequest',
+              'Accept': 'application/json'
+            };
+            if (csrfToken) {
+              headers['X-CSRF-Token'] = csrfToken;
+            }
+
+            const endpoints = [
+              '/athlete/training_activities?new_activity_only=false&per_page=30&page=1',
+              '/dashboard/feed?feed_type=my_activity&num_entries=30'
+            ];
+
+            for (const ep of endpoints) {
+              try {
+                const resp = await fetch(ep, {
+                  credentials: 'include',
+                  headers: headers
+                });
+                result.status = resp.status;
+                const text = await resp.text();
+                const trimmed = (text || '').trim();
+                if (resp.ok && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+                  const parsed = JSON.parse(trimmed);
+                  const hasList = (Array.isArray(parsed) && parsed.length > 0) ||
+                    (Array.isArray(parsed.models) && parsed.models.length > 0) ||
+                    (Array.isArray(parsed.entries) && parsed.entries.length > 0) ||
+                    (Array.isArray(parsed.activities) && parsed.activities.length > 0);
+                  if (hasList) {
+                    result.body = trimmed;
+                    break;
+                  }
+                }
+              } catch (innerErr) {
+                result.error = String(innerErr);
+              }
+            }
+
+            // 若 JSON 端點受限或為空，改由目前登入後頁面 DOM 擷取活動卡片作為備援
+            if (!result.body) {
+              const fallback = [];
+              const seen = new Set();
+              const links = document.querySelectorAll('a[href*="/activities/"]');
+              for (const link of links) {
+                const href = link.getAttribute('href') || '';
+                const m = href.match(/\\/activities\\/(\\d+)/);
+                if (!m) continue;
+                const id = m[1];
+                if (seen.has(id)) continue;
+                const title = (link.textContent || '').trim();
+                if (!title) continue;
+                seen.add(id);
+
+                const card = link.closest('[data-testid="web-feed-entry"], .feed-entry, .activity, article, li, div') || link.parentElement;
+                const cardText = card ? (card.innerText || '') : '';
+                const distMatch = cardText.match(/(\\d+(?:\\.\\d+)?)\\s*(?:km|公里|mi)/i);
+                const timeMatch = cardText.match(/(\\d+\\s*(?:小時|時|h)\\s*\\d+\\s*(?:分|m)|\\d+\\s*(?:分|分鐘)\\s*\\d+\\s*秒|\\d+:\\d+(?::\\d+)?)/i);
+                const isRide = /騎乘|單車|Ride|Cycling/i.test(cardText);
+
+                fallback.push({
+                  id: id,
+                  name: title,
+                  type: isRide ? 'Ride' : 'Run',
+                  distance: distMatch ? distMatch[0] : '0',
+                  moving_time: timeMatch ? timeMatch[0] : '0'
+                });
+              }
+              if (fallback.length > 0) {
+                result.status = 200;
+                result.body = JSON.stringify({ fallbackActivities: fallback });
+              }
+            }
+          } catch (err) {
+            result.error = String(err);
+          }
+          StravaSyncBridge.postMessage(JSON.stringify(result));
+        })();
+      ''');
+
+      final rawMessage = await completer.future.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => jsonEncode({
+          'status': 408,
+          'error': 'WebView 擷取逾時，請確認網路連線正常後重試。',
+        }),
       );
-      final cookieStr = _unwrapJsString(rawCookie);
+
+      final outer = jsonDecode(rawMessage) as Map<String, dynamic>;
+      final cookieStr = (outer['cookie'] ?? '').toString().trim();
       if (cookieStr.isNotEmpty) {
         await _stravaService.saveWebSessionCookie(cookieStr);
       }
 
-      // 2. 於同源頁面內直接夾帶完整瀏覽器 Session（含 HttpOnly Cookie）抓取訓練列表 JSON
-      final rawPayload = await _controller.runJavaScriptReturningResult('''
-        (async function() {
-          try {
-            const resp = await fetch('https://www.strava.com/athlete/training_activities?new_activity_only=false&per_page=30&page=1', {
-              credentials: 'include',
-              headers: {
-                'X-Requested-With': 'XMLHttpRequest',
-                'Accept': 'application/json'
-              }
-            });
-            const text = await resp.text();
-            return JSON.stringify({ status: resp.status, body: text });
-          } catch (err) {
-            return JSON.stringify({ status: 0, error: String(err) });
-          }
-        })()
-      ''');
-
-      final unwrapped = _unwrapJsString(rawPayload);
-      final outer = jsonDecode(unwrapped) as Map<String, dynamic>;
       final status = (outer['status'] as num?)?.toInt() ?? 0;
+      final bodyText = outer['body']?.toString() ?? '';
+      final jsError = outer['error']?.toString() ?? '';
 
-      if (status < 200 || status >= 300) {
-        throw Exception('Strava 回應 HTTP $status，請確認已完成網頁登入再試。');
+      if (bodyText.isEmpty || status < 200 || status >= 300) {
+        final detail = jsError.isNotEmpty ? '（$jsError）' : '';
+        throw Exception(
+          'Strava 回應 HTTP $status$detail，請先登入後點擊左上角頭像進入「我的活動／訓練紀錄」頁面再試。',
+        );
       }
 
-      final bodyText = outer['body']?.toString() ?? '';
       final records = await _stravaService.importFromStravaWebPayload(bodyText);
       if (!mounted) return;
       Navigator.of(context).pop<List<ActivityRecord>>(records);
@@ -184,20 +272,9 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
         SnackBar(content: Text('擷取同步失敗：$e')),
       );
     } finally {
+      _bridgeCompleter = null;
       if (mounted) setState(() => _syncing = false);
     }
-  }
-
-  String _unwrapJsString(Object? result) {
-    if (result == null) return '';
-    final str = result.toString();
-    if (str.startsWith('"') && str.endsWith('"')) {
-      try {
-        final decoded = jsonDecode(str);
-        return decoded?.toString() ?? '';
-      } catch (_) {}
-    }
-    return str;
   }
 
   @override

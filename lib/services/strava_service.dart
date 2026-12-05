@@ -283,8 +283,16 @@ class StravaService {
     if (decoded is Map<String, dynamic>) {
       if (decoded['models'] is List) {
         models = decoded['models'] as List<dynamic>;
+      } else if (decoded['entries'] is List) {
+        // /dashboard/feed?feed_type=my_activity 格式
+        models = (decoded['entries'] as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map((e) => e['activity'] is Map<String, dynamic> ? e['activity'] : e)
+            .toList();
       } else if (decoded['activities'] is List) {
         models = decoded['activities'] as List<dynamic>;
+      } else if (decoded['fallbackActivities'] is List) {
+        models = decoded['fallbackActivities'] as List<dynamic>;
       }
     } else if (decoded is List) {
       models = decoded;
@@ -293,32 +301,62 @@ class StravaService {
     final parsed = <ActivityRecord>[];
     for (final item in models) {
       if (item is! Map<String, dynamic>) continue;
-      final id = (item['id'] ?? '').toString();
+      final id = (item['id'] ?? item['entity_id'] ?? '').toString();
       if (id.isEmpty) continue;
 
-      final startStr = item['start_time']?.toString() ??
-          item['start_date_local_raw']?.toString() ??
-          item['start_date']?.toString() ??
-          '';
-      final date = _parseFlexibleDate(startStr) ?? DateTime.now();
+      final date = _parseWebDate(
+            item['start_date_local_raw'] ??
+                item['start_date'] ??
+                item['start_time'] ??
+                item['startDate'] ??
+                item['date'],
+          ) ??
+          DateTime.now();
 
-      final distRaw = _toDouble(
-        item['distance_raw'] ?? item['distance'] ?? item['distance_meters'],
-      );
-      final movingSec = _toInt(
-        item['moving_time_raw'] ?? item['moving_time'] ?? item['elapsed_time'],
-      );
-      final elapsedSec = _toInt(item['elapsed_time_raw'] ?? item['elapsed_time']);
-      final elevRaw = _toDouble(
-        item['elevation_gain_raw'] ?? item['total_elevation_gain'],
-      );
+      double distMeters = 0;
+      if (item['distance_raw'] != null || item['distance_meters'] != null) {
+        distMeters = _toDouble(item['distance_raw'] ?? item['distance_meters']);
+      } else {
+        final distText = (item['distance'] ?? '').toString();
+        final distNum = _extractFirstNumber(distText);
+        if (distNum > 0) {
+          if (distText.toLowerCase().contains('km') || distText.contains('公里')) {
+            distMeters = distNum * 1000;
+          } else if (distText.toLowerCase().contains('mi') || distText.contains('英里')) {
+            distMeters = distNum * 1609.344;
+          } else {
+            distMeters = distNum < 400 ? distNum * 1000 : distNum;
+          }
+        }
+      }
+
+      int movingSec = _toInt(item['moving_time_raw']);
+      if (movingSec <= 0) {
+        movingSec = _parseFlexibleDurationSeconds(
+          (item['moving_time'] ?? item['elapsed_time_raw'] ?? item['elapsed_time'] ?? '')
+              .toString(),
+        );
+      }
+      int elapsedSec = _toInt(item['elapsed_time_raw']);
+      if (elapsedSec <= 0) {
+        elapsedSec = _parseFlexibleDurationSeconds(
+          (item['elapsed_time'] ?? '').toString(),
+        );
+      }
+      if (elapsedSec <= 0) elapsedSec = movingSec;
+
+      final elevRaw = item['elevation_gain_raw'] != null
+          ? _toDouble(item['elevation_gain_raw'])
+          : _extractFirstNumber(
+              (item['total_elevation_gain'] ?? item['elevation_gain'] ?? '').toString(),
+            );
+
       final poly = item['polyline']?.toString() ??
           item['summary_polyline']?.toString() ??
           (item['map'] is Map ? item['map']['summary_polyline']?.toString() : null);
 
       double? avgSpeed = _toDoubleOrNull(item['average_speed']);
-      if (avgSpeed == null && distRaw > 0 && movingSec > 0) {
-        final distMeters = distRaw < 500 ? distRaw * 1000 : distRaw;
+      if (avgSpeed == null && distMeters > 0 && movingSec > 0) {
         avgSpeed = distMeters / movingSec;
       }
 
@@ -327,10 +365,10 @@ class StravaService {
           id: id,
           date: date,
           type: (item['sport_type'] ?? item['type'] ?? 'Run').toString(),
-          title: (item['name'] ?? 'Strava 網頁活動').toString(),
-          distanceMeters: distRaw < 500 && distRaw > 0 ? distRaw * 1000 : distRaw,
+          title: (item['name'] ?? item['activityName'] ?? 'Strava 網頁活動').toString(),
+          distanceMeters: distMeters,
           movingTimeSeconds: movingSec,
-          elapsedTimeSeconds: elapsedSec > 0 ? elapsedSec : movingSec,
+          elapsedTimeSeconds: elapsedSec,
           averageSpeedMps: avgSpeed,
           elevationGainMeters: elevRaw,
           averageHeartrate: _toDoubleOrNull(item['average_heartrate']),
@@ -356,6 +394,41 @@ class StravaService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kSyncModeKey, 'webview_cookie');
     return mergeAndSaveActivities(parsed);
+  }
+
+  static DateTime? _parseWebDate(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) {
+      final v = raw.toInt();
+      if (v > 1000000000000) {
+        return DateTime.fromMillisecondsSinceEpoch(v);
+      }
+      if (v > 1000000000) {
+        return DateTime.fromMillisecondsSinceEpoch(v * 1000);
+      }
+    }
+    return _parseFlexibleDate(raw.toString());
+  }
+
+  static double _extractFirstNumber(String raw) {
+    final cleaned = raw.replaceAll(',', '');
+    final m = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(cleaned);
+    if (m == null) return 0;
+    return double.tryParse(m.group(1)!) ?? 0;
+  }
+
+  static int _parseFlexibleDurationSeconds(String raw) {
+    final base = _parseDurationSeconds(raw);
+    if (base > 0) return base;
+
+    int total = 0;
+    final hourMatch = RegExp(r'(\d+)\s*(?:h|hr|hrs|小時|時)').firstMatch(raw);
+    final minMatch = RegExp(r'(\d+)\s*(?:m|min|mins|分鐘|分)').firstMatch(raw);
+    final secMatch = RegExp(r'(\d+)\s*(?:s|sec|secs|秒)').firstMatch(raw);
+    if (hourMatch != null) total += int.parse(hourMatch.group(1)!) * 3600;
+    if (minMatch != null) total += int.parse(minMatch.group(1)!) * 60;
+    if (secMatch != null) total += int.parse(secMatch.group(1)!);
+    return total;
   }
 
   /// 嘗試使用已攔截之 Cookie 直接向 Strava 網頁端點同步活動。
