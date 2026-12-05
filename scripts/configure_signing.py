@@ -1,4 +1,5 @@
-import os, shutil, subprocess
+import os
+import subprocess
 
 ks = os.path.abspath("signing/endurance_release.keystore")
 if not os.path.exists(ks):
@@ -6,31 +7,10 @@ if not os.path.exists(ks):
 
 res = subprocess.run(
     ["keytool", "-list", "-keystore", ks, "-storepass", "endurance123"],
-    capture_output=True, text=True
+    capture_output=True,
+    text=True,
+    check=True,
 )
-if res.returncode != 0:
-    print("Converting legacy PKCS12 keystore via OpenSSL for Java 17 compatibility...")
-    pem_tmp = ks + ".pem"
-    ks_fixed = ks + ".fixed"
-    conv = subprocess.run(
-        ["openssl", "pkcs12", "-in", ks, "-legacy", "-passin", "pass:endurance123", "-nodes", "-out", pem_tmp],
-        capture_output=True, text=True
-    )
-    if conv.returncode != 0:
-        subprocess.run(
-            ["openssl", "pkcs12", "-in", ks, "-provider", "legacy", "-provider", "default", "-passin", "pass:endurance123", "-nodes", "-out", pem_tmp],
-            check=True
-        )
-    subprocess.run(
-        ["openssl", "pkcs12", "-export", "-in", pem_tmp, "-out", ks_fixed, "-name", "endurance", "-passout", "pass:endurance123"],
-        check=True
-    )
-    os.remove(pem_tmp)
-    shutil.move(ks_fixed, ks)
-    res = subprocess.run(
-        ["keytool", "-list", "-keystore", ks, "-storepass", "endurance123"],
-        capture_output=True, text=True, check=True
-    )
 
 alias = "endurance"
 for line in res.stdout.splitlines():
@@ -40,40 +20,53 @@ for line in res.stdout.splitlines():
 
 updated = False
 if os.path.exists("android/app/build.gradle"):
-    s = open("android/app/build.gradle").read()
-    sig_block = f'''    signingConfigs {{
-        release {{
-            storeFile file("{ks}")
-            storePassword "endurance123"
-            keyAlias "{alias}"
-            keyPassword "endurance123"
-            storeType "PKCS12"
-        }}
-    }}
-    buildTypes {{'''
+    with open("android/app/build.gradle", "r", encoding="utf-8") as f:
+        s = f.read()
+    sig_block = (
+        "    signingConfigs {\n"
+        "        release {\n"
+        f"            storeFile file(\"{ks}\")\n"
+        "            storePassword \"endurance123\"\n"
+        f"            keyAlias \"{alias}\"\n"
+        "            keyPassword \"endurance123\"\n"
+        "            storeType \"PKCS12\"\n"
+        "        }\n"
+        "    }\n"
+        "    buildTypes {"
+    )
     s = s.replace("    buildTypes {", sig_block, 1)
     s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
     s = s.replace("signingConfig = signingConfigs.debug", "signingConfig = signingConfigs.release")
-    open("android/app/build.gradle", "w").write(s)
+    if "signingConfigs.release" not in s:
+        raise RuntimeError("Failed to configure release signing in android/app/build.gradle")
+    with open("android/app/build.gradle", "w", encoding="utf-8") as f:
+        f.write(s)
     updated = True
 
 if os.path.exists("android/app/build.gradle.kts"):
-    s = open("android/app/build.gradle.kts").read()
-    sig_block = f'''    signingConfigs {{
-        create("release") {{
-            storeFile = file("{ks}")
-            storePassword = "endurance123"
-            keyAlias = "{alias}"
-            keyPassword = "endurance123"
-            storeType = "PKCS12"
-        }}
-    }}
-    buildTypes {{'''
+    with open("android/app/build.gradle.kts", "r", encoding="utf-8") as f:
+        s = f.read()
+    sig_block = (
+        "    signingConfigs {\n"
+        "        create(\"release\") {\n"
+        f"            storeFile = file(\"{ks}\")\n"
+        "            storePassword = \"endurance123\"\n"
+        f"            keyAlias = \"{alias}\"\n"
+        "            keyPassword = \"endurance123\"\n"
+        "            storeType = \"PKCS12\"\n"
+        "        }\n"
+        "    }\n"
+        "    buildTypes {"
+    )
     s = s.replace("    buildTypes {", sig_block, 1)
-    s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
-    open("android/app/build.gradle.kts", "w").write(s)
+    s = s.replace("signingConfig = signingConfigs.getByName(\"debug\")", "signingConfig = signingConfigs.getByName(\"release\")")
+    if "signingConfigs.getByName(\"release\")" not in s:
+        raise RuntimeError("Failed to configure release signing in android/app/build.gradle.kts")
+    with open("android/app/build.gradle.kts", "w", encoding="utf-8") as f:
+        f.write(s)
     updated = True
 
 if not updated:
-    raise RuntimeError("Could not find android/app/build.gradle or build.gradle.kts")
+    raise RuntimeError("Neither android/app/build.gradle nor android/app/build.gradle.kts found")
+
 print(f"Configured release signing successfully with alias: {alias}")
