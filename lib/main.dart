@@ -59,7 +59,7 @@ class _MainShellPageState extends State<MainShellPage> {
       bottomNavigationBar: NavigationBar(
         backgroundColor: Colors.white,
         selectedIndex: _idx,
-        indicatorColor: const Color(0xFFFC5200).withOpacity(0.14),
+        indicatorColor: const Color(0xFFFC5200).withValues(alpha: 0.14),
         onDestinationSelected: (i) => setState(() => _idx = i),
         destinations: [
           const NavigationDestination(

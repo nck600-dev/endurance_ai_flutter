@@ -144,7 +144,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       child: InkWell(
                         onTap: dayRecs.isEmpty ? null : () => setState(() => _selectedDate = dStr),
                         child: Container(
-                          color: isSel ? const Color(0xFFFC5200).withOpacity(0.15) : null,
+                          color: isSel ? const Color(0xFFFC5200).withValues(alpha: 0.15) : null,
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [

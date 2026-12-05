@@ -8,7 +8,60 @@ class StravaService {
   static const String _cookieKey = 'strava_session_cookie';
   static const String _tokenKey = 'strava_oauth_token';
 
-  static Future<List<ActivityRecord>> loadCachedActivities() async {
+static Future<void> saveWebSessionCookie(String cookie) async {
+final prefs = await SharedPreferences.getInstance();
+await prefs.setString(_cookieKey, cookie.trim());
+}
+
+static Future<int> importFromStravaWebPayload(dynamic payload) async {
+if (payload == null) return 0;
+dynamic decoded = payload;
+if (decoded is String) {
+  final trimmed = decoded.trim();
+  if (trimmed.isEmpty) return 0;
+  decoded = jsonDecode(trimmed);
+  if (decoded is String) {
+    decoded = jsonDecode(decoded);
+  }
+}
+
+List<dynamic> models = [];
+if (decoded is Map && decoded['models'] is List) {
+  models = decoded['models'] as List;
+} else if (decoded is List) {
+  models = decoded;
+}
+
+final parsed = <ActivityRecord>[];
+for (final m in models) {
+  if (m is! Map) continue;
+  final id = (m['id'] as num?)?.toInt() ?? 0;
+  if (id == 0) continue;
+  final rawDist = (m['distance_raw'] as num?)?.toDouble() ?? 0.0;
+  final distKm = rawDist > 500 ? rawDist / 1000.0 : rawDist;
+  final timeMin = ((m['moving_time_raw'] as num?)?.toDouble() ?? 0.0) / 60.0;
+  final type = (m['type'] ?? 'Run').toString();
+  final rawDate = (m['start_date_local_raw'] ?? m['start_time'] ?? '').toString();
+
+  parsed.add(ActivityRecord(
+    id: id,
+    date: _normalizeDate(rawDate),
+    type: type,
+    name: (m['name'] ?? '運動紀錄').toString(),
+    distKm: double.parse(distKm.toStringAsFixed(2)),
+    timeMin: double.parse(timeMin.toStringAsFixed(1)),
+    paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
+    elevGain: (m['elevation_gain'] ?? '').toString(),
+  ));
+}
+
+if (parsed.isNotEmpty) {
+  await saveActivities(parsed);
+}
+return parsed.length;
+}
+
+static Future<List<ActivityRecord>> loadCachedActivities() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_cacheKey);
     if (raw == null || raw.isEmpty) return [];
