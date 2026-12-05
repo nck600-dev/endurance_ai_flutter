@@ -1,7 +1,7 @@
 class ActivityRecord {
   final int id;
-  final String date; // YYYY-MM-DD
-  final String type; // Run, TrailRun, Ride, etc.
+  final String date;
+  final String type;
   final String name;
   final double distKm;
   final double timeMin;
@@ -33,17 +33,34 @@ class ActivityRecord {
     this.latLngPoints = const [],
   });
 
-  bool get isRun {
-    final t = type.toLowerCase();
-    return t.contains('run') || t.contains('跑');
+  static String normalizeType(String rawType, String name, double distKm, double timeMin) {
+    final t = rawType.toLowerCase();
+    final n = name.toLowerCase();
+    const rideKeys = ['ride', 'cycl', 'bike', '自行車', '單車', '騎車', '公路車', '登山車', '礫石車'];
+    if (rideKeys.any((k) => t.contains(k))) return 'Ride';
+    const nameRideKeys = ['ride', 'cycling', 'bike', 'zwift', 'gravel', 'mtb', '騎', '單車', '自行車', '公路車', '百k', 'tcr', '西濱'];
+    if (nameRideKeys.any((k) => n.contains(k))) return 'Ride';
+    if (t.trim() == 'run' && distKm >= 3.0 && timeMin > 0) {
+      final speedKmh = distKm / (timeMin / 60.0);
+      if (speedKmh >= 18.0) return 'Ride';
+    }
+    if (t.contains('run') || t.contains('jog') || t.contains('跑') || t.contains('馬拉松')) {
+      return 'Run';
+    }
+    return rawType.isEmpty ? 'Run' : rawType;
   }
 
   bool get isRide {
     final t = type.toLowerCase();
-    return t.contains('ride') || t.contains('cycl') || t.contains('騎') || t.contains('單車');
+    return t.contains('ride') || t.contains('cycl') || t.contains('bike') ||
+        t.contains('自行車') || t.contains('單車') || t.contains('騎');
   }
 
+  bool get isRun => !isRide && (type.toLowerCase().contains('run') || type.contains('跑'));
+
   ActivityRecord copyWith({
+    String? type,
+    String? paceOrSpeed,
     String? elevGain,
     String? avgHr,
     String? maxHr,
@@ -56,11 +73,11 @@ class ActivityRecord {
     return ActivityRecord(
       id: id,
       date: date,
-      type: type,
+      type: type ?? this.type,
       name: name,
       distKm: distKm,
       timeMin: timeMin,
-      paceOrSpeed: paceOrSpeed,
+      paceOrSpeed: paceOrSpeed ?? this.paceOrSpeed,
       elevGain: elevGain ?? this.elevGain,
       avgHr: avgHr ?? this.avgHr,
       maxHr: maxHr ?? this.maxHr,
@@ -97,14 +114,22 @@ class ActivityRecord {
         .where((e) => e.length >= 2)
         .map((e) => [(e[0] as num).toDouble(), (e[1] as num).toDouble()])
         .toList();
+    final distKm = (json['distKm'] as num?)?.toDouble() ?? 0.0;
+    final timeMin = (json['timeMin'] as num?)?.toDouble() ?? 0.0;
+    final name = (json['name'] ?? '未命名運動').toString();
+    final fixedType = normalizeType((json['type'] ?? '').toString(), name, distKm, timeMin);
+    var pace = (json['paceOrSpeed'] ?? '--').toString();
+    if (fixedType == 'Ride' && pace.contains('/km') && distKm > 0 && timeMin > 0) {
+      pace = '${(distKm / (timeMin / 60.0)).toStringAsFixed(1)} km/h';
+    }
     return ActivityRecord(
       id: (json['id'] as num?)?.toInt() ?? 0,
       date: (json['date'] ?? '').toString(),
-      type: (json['type'] ?? 'Run').toString(),
-      name: (json['name'] ?? '未命名運動').toString(),
-      distKm: (json['distKm'] as num?)?.toDouble() ?? 0.0,
-      timeMin: (json['timeMin'] as num?)?.toDouble() ?? 0.0,
-      paceOrSpeed: (json['paceOrSpeed'] ?? '--').toString(),
+      type: fixedType,
+      name: name,
+      distKm: distKm,
+      timeMin: timeMin,
+      paceOrSpeed: pace,
       elevGain: (json['elevGain'] ?? '').toString(),
       avgHr: (json['avgHr'] ?? '').toString(),
       maxHr: (json['maxHr'] ?? '').toString(),

@@ -8,60 +8,79 @@ class StravaService {
   static const String _cookieKey = 'strava_session_cookie';
   static const String _tokenKey = 'strava_oauth_token';
 
-static Future<void> saveWebSessionCookie(String cookie) async {
-final prefs = await SharedPreferences.getInstance();
-await prefs.setString(_cookieKey, cookie.trim());
-}
-
-static Future<int> importFromStravaWebPayload(dynamic payload) async {
-if (payload == null) return 0;
-dynamic decoded = payload;
-if (decoded is String) {
-  final trimmed = decoded.trim();
-  if (trimmed.isEmpty) return 0;
-  decoded = jsonDecode(trimmed);
-  if (decoded is String) {
-    decoded = jsonDecode(decoded);
+  static Future<void> saveWebSessionCookie(String cookie) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cookieKey, cookie.trim());
   }
-}
 
-List<dynamic> models = [];
-if (decoded is Map && decoded['models'] is List) {
-  models = decoded['models'] as List;
-} else if (decoded is List) {
-  models = decoded;
-}
+  static String _extractRawType(Map m) {
+    return [
+      m['sport_type'],
+      m['type'],
+      m['display_type'],
+      m['activity_type_display_name'],
+    ].where((e) => e != null && e.toString().trim().isNotEmpty).join(' ');
+  }
 
-final parsed = <ActivityRecord>[];
-for (final m in models) {
-  if (m is! Map) continue;
-  final id = (m['id'] as num?)?.toInt() ?? 0;
-  if (id == 0) continue;
-  final rawDist = (m['distance_raw'] as num?)?.toDouble() ?? 0.0;
-  final distKm = rawDist > 500 ? rawDist / 1000.0 : rawDist;
-  final timeMin = ((m['moving_time_raw'] as num?)?.toDouble() ?? 0.0) / 60.0;
-  final type = (m['type'] ?? 'Run').toString();
-  final rawDate = (m['start_date_local_raw'] ?? m['start_time'] ?? '').toString();
+  static Future<int> importFromStravaWebPayload(dynamic payload) async {
+    if (payload == null) return 0;
+    dynamic decoded = payload;
+    if (decoded is String) {
+      final trimmed = decoded.trim();
+      if (trimmed.isEmpty) return 0;
+      decoded = jsonDecode(trimmed);
+      if (decoded is String) {
+        decoded = jsonDecode(decoded);
+      }
+    }
 
-  parsed.add(ActivityRecord(
-    id: id,
-    date: _normalizeDate(rawDate),
-    type: type,
-    name: (m['name'] ?? '運動紀錄').toString(),
-    distKm: double.parse(distKm.toStringAsFixed(2)),
-    timeMin: double.parse(timeMin.toStringAsFixed(1)),
-    paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
-    elevGain: (m['elevation_gain'] ?? '').toString(),
-  ));
-}
+    List<dynamic> models = [];
+    if (decoded is Map) {
+      if (decoded['cookie'] is String && (decoded['cookie'] as String).isNotEmpty) {
+        await saveWebSessionCookie(decoded['cookie'] as String);
+      }
+      if (decoded['models'] is List) {
+        models = decoded['models'] as List;
+      }
+    } else if (decoded is List) {
+      models = decoded;
+    }
 
-if (parsed.isNotEmpty) {
-  await saveActivities(parsed);
-}
-return parsed.length;
-}
+    final parsed = <ActivityRecord>[];
+    for (final m in models) {
+      if (m is! Map) continue;
+      final id = (m['id'] as num?)?.toInt() ?? 0;
+      if (id == 0) continue;
+      final rawDist = (m['distance_raw'] as num?)?.toDouble() ?? 0.0;
+      final distKm = rawDist > 500 ? rawDist / 1000.0 : rawDist;
+      final timeMin = ((m['moving_time_raw'] as num?)?.toDouble() ?? 0.0) / 60.0;
+      final name = (m['name'] ?? '運動紀錄').toString();
+      final type = ActivityRecord.normalizeType(_extractRawType(m), name, distKm, timeMin);
+      final rawDate = (m['start_date_local_raw'] ?? m['start_time'] ?? '').toString();
 
-static Future<List<ActivityRecord>> loadCachedActivities() async {
+      parsed.add(ActivityRecord(
+        id: id,
+        date: _normalizeDate(rawDate),
+        type: type,
+        name: name,
+        distKm: double.parse(distKm.toStringAsFixed(2)),
+        timeMin: double.parse(timeMin.toStringAsFixed(1)),
+        paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
+        elevGain: (m['elevation_gain'] ?? '').toString(),
+      ));
+    }
+
+    for (int i = 0; i < parsed.length && i < 12; i++) {
+      parsed[i] = await enrichActivityDetail(parsed[i]);
+    }
+
+    if (parsed.isNotEmpty) {
+      await saveActivities(parsed);
+    }
+    return parsed.length;
+  }
+
+  static Future<List<ActivityRecord>> loadCachedActivities() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_cacheKey);
     if (raw == null || raw.isEmpty) return [];
@@ -82,6 +101,8 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
       final old = map[r.id];
       if (old != null) {
         map[r.id] = r.copyWith(
+          type: r.type,
+          paceOrSpeed: r.paceOrSpeed,
           elevGain: r.elevGain.isNotEmpty ? r.elevGain : old.elevGain,
           avgHr: r.avgHr.isNotEmpty ? r.avgHr : old.avgHr,
           maxHr: r.maxHr.isNotEmpty ? r.maxHr : old.maxHr,
@@ -106,15 +127,14 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
     final token = prefs.getString(_tokenKey) ?? '';
 
     if (cookie.isEmpty && token.isEmpty) {
-      throw Exception('尚未登入 Strava，請先至「我」設定 Strava 連線或貼上 Access Token');
+      throw Exception('尚未登入 Strava，請先至「我」開啟 Strava 網頁登入');
     }
 
     final fetched = <ActivityRecord>[];
 
     if (token.isNotEmpty) {
-      // 官方 OAuth API 模式
       final res = await http.get(
-        Uri.parse('https://www.strava.com/api/v3/athlete/activities?per_page=50'),
+        Uri.parse('https://www.strava.com/api/v3/athlete/activities?per_page=60'),
         headers: {'Authorization': 'Bearer $token'},
       );
       if (res.statusCode != 200) {
@@ -126,7 +146,8 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
         final distKm = ((item['distance'] as num?)?.toDouble() ?? 0) / 1000.0;
         final movingSec = (item['moving_time'] as num?)?.toDouble() ?? 0;
         final timeMin = movingSec / 60.0;
-        final type = (item['type'] ?? 'Run').toString();
+        final name = (item['name'] ?? 'Strava 運動').toString();
+        final type = ActivityRecord.normalizeType(_extractRawType(item as Map), name, distKm, timeMin);
         final dateStr = (item['start_date_local'] ?? '').toString().split('T').first;
         final summaryPoly = item['map']?['summary_polyline']?.toString() ?? '';
         final pts = summaryPoly.isNotEmpty ? decodePolyline(summaryPoly) : <List<double>>[];
@@ -138,7 +159,7 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
           id: id,
           date: dateStr,
           type: type,
-          name: (item['name'] ?? 'Strava 運動').toString(),
+          name: name,
           distKm: double.parse(distKm.toStringAsFixed(2)),
           timeMin: double.parse(timeMin.toStringAsFixed(1)),
           paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
@@ -149,10 +170,9 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
         ));
       }
     } else {
-      // 網頁 Session Cookie 模式
       for (int p = 1; p <= pages; p++) {
         final res = await http.get(
-          Uri.parse('https://www.strava.com/athlete/training_activities?page=$p&per_page=30'),
+          Uri.parse('https://www.strava.com/athlete/training_activities?page=$p&per_page=40'),
           headers: {
             'Cookie': cookie,
             'X-Requested-With': 'XMLHttpRequest',
@@ -167,19 +187,20 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
         final models = (data['models'] as List?) ?? [];
         if (models.isEmpty) break;
         for (final m in models) {
+          if (m is! Map) continue;
           final id = (m['id'] as num).toInt();
           final rawDist = (m['distance_raw'] as num?)?.toDouble() ?? 0.0;
           final distKm = rawDist > 500 ? rawDist / 1000.0 : rawDist;
           final timeMin = ((m['moving_time_raw'] as num?)?.toDouble() ?? 0.0) / 60.0;
-          final type = (m['type'] ?? 'Run').toString();
+          final name = (m['name'] ?? '運動紀錄').toString();
+          final type = ActivityRecord.normalizeType(_extractRawType(m), name, distKm, timeMin);
           final rawDate = (m['start_date_local_raw'] ?? m['start_time'] ?? '').toString();
-          final dateStr = _normalizeDate(rawDate);
 
           fetched.add(ActivityRecord(
             id: id,
-            date: dateStr,
+            date: _normalizeDate(rawDate),
             type: type,
-            name: (m['name'] ?? '運動紀錄').toString(),
+            name: name,
             distKm: double.parse(distKm.toStringAsFixed(2)),
             timeMin: double.parse(timeMin.toStringAsFixed(1)),
             paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
@@ -189,7 +210,6 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
       }
     }
 
-    // 針對前 12 筆補抓 GPS 軌跡與心率細節
     for (int i = 0; i < fetched.length && i < 12; i++) {
       if (fetched[i].latLngPoints.isEmpty || fetched[i].avgHr.isEmpty) {
         fetched[i] = await enrichActivityDetail(fetched[i]);
@@ -226,7 +246,6 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
           );
         }
       } else if (cookie.isNotEmpty) {
-        // 抓 GPS latlng stream
         final streamRes = await http.get(
           Uri.parse('https://www.strava.com/activities/${record.id}/streams?stream_types[]=latlng'),
           headers: {'Cookie': cookie, 'X-Requested-With': 'XMLHttpRequest'},
@@ -244,7 +263,6 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
           }
         }
 
-        // 抓單趟 HTML 解析心率、裝備與說明
         final pageRes = await http.get(
           Uri.parse('https://www.strava.com/activities/${record.id}'),
           headers: {'Cookie': cookie},
@@ -275,8 +293,8 @@ static Future<List<ActivityRecord>> loadCachedActivities() async {
 
   static String _formatPaceOrSpeed(String type, double distKm, double timeMin) {
     if (distKm <= 0 || timeMin <= 0) return '--';
-    final isRun = type.toLowerCase().contains('run') || type.contains('跑');
-    if (isRun) {
+    final isRide = type == 'Ride' || type.toLowerCase().contains('ride') || type.contains('自行車') || type.contains('單車') || type.contains('騎');
+    if (!isRide) {
       final paceDec = timeMin / distKm;
       final mins = paceDec.floor();
       final secs = ((paceDec - mins) * 60).round();
