@@ -27,7 +27,7 @@ jobs:
           rm -rf android
           flutter create --org com.endurance.ai --platforms=android .
           flutter pub get
-      - name: Configure Android Permissions & AGP
+      - name: Configure Android Permissions, AGP & Fixed Signing Key
         run: |
           sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           for sf in android/settings.gradle android/settings.gradle.kts; do
@@ -46,15 +46,16 @@ jobs:
             sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/g' android/app/build.gradle
             sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/g' android/app/build.gradle
           fi
+          python3 scripts/configure_signing.py
       - name: Analyze Dart Code
         run: flutter analyze --no-fatal-infos
-      - name: Build Slim ARM64 Release APK
-        run: flutter build apk --release --target-platform android-arm64
+      - name: Build Signed ARM64 Release APK
+        run: flutter build apk --release --target-platform android-arm64 --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} --dart-define=APP_BUILD_NUMBER=${{ github.run_number }}
       - name: Prepare Release Assets
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk EnduranceAI-latest.apk
           ls -lh EnduranceAI-latest.apk
-          printf '{"versionCode":%s,"versionName":"1.%s","apkUrl":"https://github.com/%s/releases/download/latest/EnduranceAI-latest.apk"}\n' "${GITHUB_RUN_NUMBER}" "${GITHUB_RUN_NUMBER}" "${GITHUB_REPOSITORY}" > version.json
+          printf '{"versionCode":%s,"versionName":"1.0.%s","apkUrl":"https://github.com/%s/releases/download/latest/EnduranceAI-latest.apk"}\n' "${GITHUB_RUN_NUMBER}" "${GITHUB_RUN_NUMBER}" "${GITHUB_REPOSITORY}" > version.json
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -64,7 +65,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Latest Build (v1.${{ github.run_number }})
+          name: Latest Build (v1.0.${{ github.run_number }})
           make_latest: true
           files: |
             EnduranceAI-latest.apk

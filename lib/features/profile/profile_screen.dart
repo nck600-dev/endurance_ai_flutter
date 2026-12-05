@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../../services/strava_service.dart';
+import '../feed/livecoach_viewer_page.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -11,9 +15,15 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  static const int _currentBuild = int.fromEnvironment('APP_BUILD_NUMBER', defaultValue: 1);
+  static const String _versionJsonUrl =
+      'https://github.com/nck600-dev/endurance_ai_flutter/releases/download/latest/version.json';
+
   final _cookieCtrl = TextEditingController();
   final _tokenCtrl = TextEditingController();
   final _geminiCtrl = TextEditingController();
+  final _liveCoachUrlCtrl = TextEditingController();
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -28,6 +38,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _cookieCtrl.text = p.getString('strava_session_cookie') ?? '';
       _tokenCtrl.text = p.getString('strava_oauth_token') ?? '';
       _geminiCtrl.text = p.getString('gemini_api_key') ?? '';
+      _liveCoachUrlCtrl.text = p.getString(LiveCoachViewerPage.prefKey) ?? '';
     });
   }
 
@@ -36,8 +47,55 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await p.setString('strava_session_cookie', _cookieCtrl.text.trim());
     await p.setString('strava_oauth_token', _tokenCtrl.text.trim());
     await p.setString('gemini_api_key', _geminiCtrl.text.trim());
+    await p.setString(LiveCoachViewerPage.prefKey, _liveCoachUrlCtrl.text.trim());
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 設定已儲存')));
+    }
+  }
+
+  Future<void> _checkAppUpdate() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      final res = await http.get(Uri.parse(_versionJsonUrl));
+      if (res.statusCode != 200) {
+        throw Exception('HTTP ${res.statusCode}');
+      }
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final latestCode = (data['versionCode'] as num?)?.toInt() ?? 0;
+      final latestName = (data['versionName'] ?? '').toString();
+      final apkUrl = (data['apkUrl'] ?? '').toString();
+
+      if (!mounted) return;
+      if (latestCode > _currentBuild && apkUrl.isNotEmpty) {
+        final confirm = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('發現新版本', style: TextStyle(fontWeight: FontWeight.bold)),
+            content: Text('目前版本：Build $_currentBuild\n最新版本：$latestName (Build $latestCode)\n\n點擊下載後可直接覆蓋安裝更新，原有紀錄與設定皆會保留。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('稍後')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFC5200), foregroundColor: Colors.white),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('立即下載更新'),
+              ),
+            ],
+          ),
+        );
+        if (confirm == true) {
+          await launchUrl(Uri.parse(apkUrl), mode: LaunchMode.externalApplication);
+        }
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('✅ 目前已是最新版本 (Build $_currentBuild)')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('檢查更新失敗：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
     }
   }
 
@@ -52,6 +110,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         SnackBar(content: Text('✅ Strava 登入成功，已自動匯入 $importedCount 筆運動紀錄！')),
       );
     }
+  }
+
+  Future<void> _saveAndOpenLiveCoach() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(LiveCoachViewerPage.prefKey, _liveCoachUrlCtrl.text.trim());
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const LiveCoachViewerPage()),
+    );
+    await _loadPrefs();
   }
 
   @override
@@ -93,24 +162,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ]),
         const SizedBox(height: 14),
-        Card(
-          color: const Color(0xFFF8FAFC),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                const Icon(Icons.watch, color: Color(0xFFFC5200)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '即時位置與心率分享（LiveTrack）由手錶端（Zepp OS / LiveCoach）在運動時自動發送通知，手機端專注負責訓練紀錄與 AI 教練分析。',
-                    style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
-                  ),
-                ),
-              ],
+        _section('3. Zepp OS 手錶 LiveCoach 即時追蹤網址', [
+          TextField(
+            controller: _liveCoachUrlCtrl,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'LiveCoach 追蹤網頁 URL',
+              hintText: 'https://xxx.trycloudflare.com/live.php?id=...',
+              border: OutlineInputBorder(),
             ),
           ),
-        ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _saveAndOpenLiveCoach,
+              icon: const Icon(Icons.watch, color: Color(0xFFFC5200)),
+              label: const Text('儲存並立即查看 LiveCoach 畫面', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        _section('4. 版本資訊與線上更新 (Build $_currentBuild)', [
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _checkingUpdate ? null : _checkAppUpdate,
+              icon: _checkingUpdate
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.system_update, color: Color(0xFFFC5200)),
+              label: const Text('檢查並下載最新 APK 覆蓋更新', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ]),
         const SizedBox(height: 18),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
@@ -119,7 +203,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             padding: const EdgeInsets.symmetric(vertical: 14),
           ),
           onPressed: _saveAll,
-          child: const Text('儲存設定', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          child: const Text('儲存全部設定', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         ),
       ],
     );
