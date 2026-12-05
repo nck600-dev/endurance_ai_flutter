@@ -22,15 +22,32 @@ jobs:
         with:
           flutter-version: '3.27.0'
           channel: 'stable'
-      - name: Ensure Android platform files exist
+      - name: Bootstrap Android & Install Dependencies
         run: |
           if [ ! -d "android" ]; then
             flutter create --org com.endurance.ai --platforms=android .
           fi
-          python3 scripts/configure_platforms.py --android
           flutter pub get
+      - name: Inject Android Location Permissions
+        run: |
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />"""
+          if "ACCESS_FINE_LOCATION" not in s:
+              s = s.replace("<application", perms + "\n    <application", 1)
+              open(p, "w").write(s)
+          '
+      - name: Analyze Dart Code
+        run: flutter analyze --no-fatal-infos
       - name: Build Android APK
-        run: flutter build apk --debug
+        run: flutter build apk --debug --verbose
       - name: Prepare Release Assets
         run: |
           cp build/app/outputs/flutter-apk/app-debug.apk EnduranceAI-latest.apk
@@ -60,12 +77,11 @@ jobs:
         with:
           flutter-version: '3.27.0'
           channel: 'stable'
-      - name: Ensure iOS platform files exist
+      - name: Bootstrap iOS & Install Dependencies
         run: |
           if [ ! -d "ios" ]; then
             flutter create --org com.endurance.ai --platforms=ios .
           fi
-          python3 scripts/configure_platforms.py --ios
           flutter pub get
       - name: Build iOS Runner (No Codesign)
         run: flutter build ios --release --no-codesign

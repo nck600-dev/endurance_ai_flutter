@@ -33,7 +33,9 @@ class LiveTrackService {
     currentSessionId = sessionId;
     isTracking = true;
 
-    final firstPos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
+    final firstPos = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+    );
     final googleMapLink = 'https://www.google.com/maps?q=${firstPos.latitude},${firstPos.longitude}';
     final shareUrl = viewerBaseUrl.isNotEmpty ? '$viewerBaseUrl?id=$sessionId' : googleMapLink;
     lastShareUrl = shareUrl;
