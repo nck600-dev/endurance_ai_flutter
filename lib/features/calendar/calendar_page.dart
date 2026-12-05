@@ -4,7 +4,7 @@ import 'package:intl/intl.dart';
 import '../../models/activity_record.dart';
 import '../feed/activity_detail_page.dart';
 
-/// 月報表分頁：Mon～Sun 週曆、最右側「週記」里程統計、底部月總計與單日明細檢視。
+/// 月報表分頁：Mon～Sun 週曆、單日運動圖示、右側「週記」圖示統計與底部月總計。
 class CalendarPage extends StatefulWidget {
   final List<ActivityRecord> activities;
   final ValueChanged<List<ActivityRecord>> onActivitiesChanged;
@@ -55,7 +55,6 @@ class _CalendarPageState extends State<CalendarPage> {
   }
 
   List<List<DateTime>> _buildWeeksForMonth(DateTime monthFirst) {
-    // 週一為一週第一天（weekday: Mon=1 .. Sun=7）
     final offsetToMonday = monthFirst.weekday - DateTime.monday;
     final gridStart = monthFirst.subtract(Duration(days: offsetToMonday));
 
@@ -89,12 +88,17 @@ class _CalendarPageState extends State<CalendarPage> {
               a.date.month == _displayMonth.month,
         )
         .toList();
-    final monthRunKm = monthRecords
-        .where((a) => a.isRun)
-        .fold<double>(0, (sum, a) => sum + a.distanceKm);
-    final monthRideKm = monthRecords
-        .where((a) => a.isRide)
-        .fold<double>(0, (sum, a) => sum + a.distanceKm);
+    final monthRunRecords = monthRecords.where((a) => a.isRun).toList();
+    final monthRideRecords = monthRecords.where((a) => a.isRide).toList();
+
+    final monthRunKm = monthRunRecords.fold<double>(
+      0,
+      (sum, a) => sum + a.distanceKm,
+    );
+    final monthRideKm = monthRideRecords.fold<double>(
+      0,
+      (sum, a) => sum + a.distanceKm,
+    );
     final monthTotalKm = monthRecords.fold<double>(
       0,
       (sum, a) => sum + a.distanceKm,
@@ -189,8 +193,8 @@ class _CalendarPageState extends State<CalendarPage> {
                         children: [
                           ...weekDays.map((day) {
                             final inMonth = day.month == _displayMonth.month;
-                            final dayRecords =
-                                byDay[_dayKey(day)] ?? const <ActivityRecord>[];
+                            final dayRecords = byDay[_dayKey(day)] ??
+                                const <ActivityRecord>[];
                             final dayKm = dayRecords.fold<double>(
                               0,
                               (sum, e) => sum + e.distanceKm,
@@ -208,7 +212,7 @@ class _CalendarPageState extends State<CalendarPage> {
                                 child: Container(
                                   margin: const EdgeInsets.all(2),
                                   padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
+                                    vertical: 5,
                                     horizontal: 2,
                                   ),
                                   decoration: BoxDecoration(
@@ -233,7 +237,7 @@ class _CalendarPageState extends State<CalendarPage> {
                                       Text(
                                         '${day.day}',
                                         style: TextStyle(
-                                          fontSize: 12.5,
+                                          fontSize: 12,
                                           fontWeight: dayRecords.isNotEmpty
                                               ? FontWeight.bold
                                               : FontWeight.normal,
@@ -242,45 +246,57 @@ class _CalendarPageState extends State<CalendarPage> {
                                               : Colors.grey.shade400,
                                         ),
                                       ),
-                                      const SizedBox(height: 3),
+                                      const SizedBox(height: 2),
                                       if (dayRecords.isNotEmpty) ...[
                                         Row(
                                           mainAxisAlignment:
                                               MainAxisAlignment.center,
                                           children: [
                                             if (hasRun)
-                                              const _Dot(Color(0xFFFC5200)),
+                                              const Icon(
+                                                Icons.directions_run,
+                                                size: 13,
+                                                color: Color(0xFFFC5200),
+                                              ),
                                             if (hasRide)
-                                              const _Dot(Color(0xFF0284C7)),
+                                              const Icon(
+                                                Icons.directions_bike,
+                                                size: 13,
+                                                color: Color(0xFF0284C7),
+                                              ),
                                             if (!hasRun && !hasRide)
-                                              const _Dot(Color(0xFF16A34A)),
+                                              const Icon(
+                                                Icons.fitness_center,
+                                                size: 13,
+                                                color: Color(0xFF16A34A),
+                                              ),
                                           ],
                                         ),
-                                        const SizedBox(height: 2),
+                                        const SizedBox(height: 1),
                                         Text(
                                           dayKm.toStringAsFixed(1),
                                           style: const TextStyle(
                                             fontSize: 10,
-                                            fontWeight: FontWeight.w600,
+                                            fontWeight: FontWeight.w700,
                                           ),
                                           maxLines: 1,
                                         ),
                                       ] else
-                                        const SizedBox(height: 16),
+                                        const SizedBox(height: 24),
                                     ],
                                   ),
                                 ),
                               ),
                             );
                           }),
-                          // 最右側「週記」欄位
+                          // 最右側「週記」欄位（圖示 + 公里數）
                           Expanded(
                             flex: 2,
                             child: Container(
                               margin: const EdgeInsets.all(2),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 6,
+                                horizontal: 5,
+                                vertical: 5,
                               ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFFFF5EF),
@@ -293,26 +309,50 @@ class _CalendarPageState extends State<CalendarPage> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    '跑 ${weekRunKm.toStringAsFixed(1)}',
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFFFC5200),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.directions_run,
+                                        size: 13,
+                                        color: Color(0xFFFC5200),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Expanded(
+                                        child: Text(
+                                          weekRunKm.toStringAsFixed(1),
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFFFC5200),
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '騎 ${weekRideKm.toStringAsFixed(1)}',
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF0284C7),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  const SizedBox(height: 3),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.directions_bike,
+                                        size: 13,
+                                        color: Color(0xFF0284C7),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Expanded(
+                                        child: Text(
+                                          weekRideKm.toStringAsFixed(1),
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF0284C7),
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -349,7 +389,7 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
           // 底部當月總計欄
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: Colors.white,
               border: Border(top: BorderSide(color: Colors.grey.shade200)),
@@ -357,17 +397,19 @@ class _CalendarPageState extends State<CalendarPage> {
             child: Row(
               children: [
                 _MonthSummaryTile(
-                  label: '當月總計',
+                  label: '當月總計 (${monthRecords.length}筆)',
                   value: '${monthTotalKm.toStringAsFixed(1)} km',
                   highlight: true,
                 ),
                 _MonthSummaryTile(
-                  label: '跑步里程',
+                  label: '跑步 (${monthRunRecords.length})',
                   value: '${monthRunKm.toStringAsFixed(1)} km',
+                  color: const Color(0xFFFC5200),
                 ),
                 _MonthSummaryTile(
-                  label: '單車里程',
+                  label: '單車 (${monthRideRecords.length})',
                   value: '${monthRideKm.toStringAsFixed(1)} km',
+                  color: const Color(0xFF0284C7),
                 ),
                 _MonthSummaryTile(
                   label: '總時數',
@@ -404,22 +446,6 @@ class _HeaderCell extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _Dot extends StatelessWidget {
-  final Color color;
-
-  const _Dot(this.color);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 6,
-      height: 6,
-      margin: const EdgeInsets.symmetric(horizontal: 1),
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 }
@@ -464,7 +490,9 @@ class _SelectedDayDetails extends StatelessWidget {
                 (rec) => ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
-                    backgroundColor: const Color(0xFFFC5200).withValues(alpha: 0.12),
+                    backgroundColor: const Color(0xFFFC5200).withValues(
+                      alpha: 0.12,
+                    ),
                     child: Icon(
                       rec.isRide ? Icons.directions_bike : Icons.directions_run,
                       color: const Color(0xFFFC5200),
@@ -493,11 +521,13 @@ class _MonthSummaryTile extends StatelessWidget {
   final String label;
   final String value;
   final bool highlight;
+  final Color? color;
 
   const _MonthSummaryTile({
     required this.label,
     required this.value,
     this.highlight = false,
+    this.color,
   });
 
   @override
@@ -505,14 +535,20 @@ class _MonthSummaryTile extends StatelessWidget {
     return Expanded(
       child: Column(
         children: [
-          Text(label, style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+          Text(
+            label,
+            style: TextStyle(fontSize: 10.5, color: Colors.grey[600]),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           const SizedBox(height: 2),
           Text(
             value,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: 13.5,
               fontWeight: FontWeight.bold,
-              color: highlight ? const Color(0xFFFC5200) : Colors.black87,
+              color: color ??
+                  (highlight ? const Color(0xFFFC5200) : Colors.black87),
             ),
           ),
         ],

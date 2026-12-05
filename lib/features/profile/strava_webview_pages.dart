@@ -104,7 +104,7 @@ class _StravaOAuthPageState extends State<StravaOAuthPage> {
   }
 }
 
-/// Strava 網頁登入攔截 Session Cookie 同步頁。
+/// Strava 網頁登入攔截 Session Cookie 同步頁（含分頁抓取與 GPS/心率補齊）。
 class StravaCookieLoginPage extends StatefulWidget {
   const StravaCookieLoginPage({super.key});
 
@@ -117,6 +117,7 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
   late final WebViewController _controller;
 
   String _currentUrl = 'https://www.strava.com/login';
+  String _syncProgressText = '正在同步活動資料...';
   bool _syncing = false;
   Completer<String>? _bridgeCompleter;
 
@@ -128,6 +129,20 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
       ..addJavaScriptChannel(
         'StravaSyncBridge',
         onMessageReceived: (message) {
+          try {
+            final decoded = jsonDecode(message.message);
+            if (decoded is Map<String, dynamic> &&
+                decoded['type'] == 'progress') {
+              if (mounted) {
+                setState(() {
+                  _syncProgressText =
+                      decoded['message']?.toString() ?? '正在同步...';
+                });
+              }
+              return;
+            }
+          } catch (_) {}
+
           final completer = _bridgeCompleter;
           if (completer != null && !completer.isCompleted) {
             completer.complete(message.message);
@@ -147,14 +162,22 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
   }
 
   Future<void> _captureCookieAndSync() async {
-    setState(() => _syncing = true);
+    setState(() {
+      _syncing = true;
+      _syncProgressText = '正在抓取 Strava 活動列表...';
+    });
     final completer = Completer<String>();
     _bridgeCompleter = completer;
 
     try {
-      // 使用 JavaScriptChannel 非同步回傳，避免 Android WebView evaluateJavascript 無法 await Promise 的問題
       await _controller.runJavaScript('''
         (async function() {
+          const postProgress = (msg) => {
+            try {
+              StravaSyncBridge.postMessage(JSON.stringify({ type: 'progress', message: msg }));
+            } catch (_) {}
+          };
+
           const result = { status: 0, cookie: document.cookie || '', body: '', error: '' };
           try {
             const csrfMeta = document.querySelector('meta[name="csrf-token"]');
@@ -167,37 +190,149 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
               headers['X-CSRF-Token'] = csrfToken;
             }
 
-            const endpoints = [
-              '/athlete/training_activities?new_activity_only=false&per_page=30&page=1',
-              '/dashboard/feed?feed_type=my_activity&num_entries=30'
-            ];
-
-            for (const ep of endpoints) {
+            let allModels = [];
+            // 1. 分頁抓取 /athlete/training_activities（最多 5 頁，確保當月超過 20 筆也能完整統計）
+            for (let page = 1; page <= 5; page++) {
+              postProgress('正在抓取 Strava 活動列表（第 ' + page + ' 頁）...');
               try {
-                const resp = await fetch(ep, {
+                const resp = await fetch('/athlete/training_activities?new_activity_only=false&per_page=20&page=' + page, {
                   credentials: 'include',
                   headers: headers
                 });
                 result.status = resp.status;
-                const text = await resp.text();
-                const trimmed = (text || '').trim();
-                if (resp.ok && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
-                  const parsed = JSON.parse(trimmed);
-                  const hasList = (Array.isArray(parsed) && parsed.length > 0) ||
-                    (Array.isArray(parsed.models) && parsed.models.length > 0) ||
-                    (Array.isArray(parsed.entries) && parsed.entries.length > 0) ||
-                    (Array.isArray(parsed.activities) && parsed.activities.length > 0);
-                  if (hasList) {
-                    result.body = trimmed;
-                    break;
-                  }
-                }
-              } catch (innerErr) {
-                result.error = String(innerErr);
+                if (!resp.ok) break;
+                const text = (await resp.text() || '').trim();
+                if (!text.startsWith('{') && !text.startsWith('[')) break;
+                const parsed = JSON.parse(text);
+                const pageModels = Array.isArray(parsed)
+                  ? parsed
+                  : (Array.isArray(parsed.models) ? parsed.models : []);
+                if (pageModels.length === 0) break;
+                allModels = allModels.concat(pageModels);
+                if (pageModels.length < 20) break;
+              } catch (e) {
+                result.error = String(e);
+                break;
               }
             }
 
-            // 若 JSON 端點受限或為空，改由目前登入後頁面 DOM 擷取活動卡片作為備援
+            // 2. 若 training_activities 無法取得，改抓 /dashboard/feed?feed_type=my_activity
+            if (allModels.length === 0) {
+              try {
+                const resp = await fetch('/dashboard/feed?feed_type=my_activity&num_entries=30', {
+                  credentials: 'include',
+                  headers: headers
+                });
+                result.status = resp.status;
+                const text = (await resp.text() || '').trim();
+                if (resp.ok && text.startsWith('{')) {
+                  const parsed = JSON.parse(text);
+                  if (Array.isArray(parsed.entries)) {
+                    for (const entry of parsed.entries) {
+                      if (entry && entry.activity) allModels.push(entry.activity);
+                    }
+                  }
+                }
+              } catch (e) {
+                result.error = String(e);
+              }
+            }
+
+            // 3. 補齊最近活動的 GPS 座標流、心率、步頻與裝置/裝備資訊
+            const enrichLimit = Math.min(allModels.length, 30);
+            const downsample = (pts, maxPts) => {
+              if (!Array.isArray(pts) || pts.length <= maxPts) return pts || [];
+              const step = (pts.length - 1) / (maxPts - 1);
+              const out = [];
+              for (let i = 0; i < maxPts - 1; i++) {
+                out.push(pts[Math.round(i * step)]);
+              }
+              out.push(pts[pts.length - 1]);
+              return out;
+            };
+
+            for (let i = 0; i < enrichLimit; i += 5) {
+              const batchEnd = Math.min(i + 5, enrichLimit);
+              postProgress('正在補齊 GPS 軌跡與心率數據 (' + batchEnd + '/' + enrichLimit + ')...');
+              await Promise.all(
+                allModels.slice(i, batchEnd).map(async (item) => {
+                  const actId = item && (item.id || item.entity_id);
+                  if (!actId) return;
+
+                  try {
+                    const sResp = await fetch('/activities/' + actId + '/streams?stream_types%5B%5D=latlng&stream_types%5B%5D=heartrate&stream_types%5B%5D=cadence', {
+                      credentials: 'include',
+                      headers: headers
+                    });
+                    if (sResp.ok) {
+                      const sText = (await sResp.text() || '').trim();
+                      if (sText.startsWith('{')) {
+                        const streams = JSON.parse(sText);
+                        if (Array.isArray(streams.latlng) && streams.latlng.length > 0) {
+                          item.latlngPoints = downsample(streams.latlng, 120);
+                        }
+                        if (Array.isArray(streams.heartrate) && streams.heartrate.length > 0) {
+                          let sumHr = 0;
+                          let maxHr = 0;
+                          for (const hr of streams.heartrate) {
+                            sumHr += hr;
+                            if (hr > maxHr) maxHr = hr;
+                          }
+                          item.average_heartrate = sumHr / streams.heartrate.length;
+                          item.max_heartrate = maxHr;
+                        }
+                        if (Array.isArray(streams.cadence) && streams.cadence.length > 0) {
+                          const nonZero = streams.cadence.filter((c) => c > 0);
+                          if (nonZero.length > 0) {
+                            const sumCad = nonZero.reduce((a, b) => a + b, 0);
+                            item.average_cadence = sumCad / nonZero.length;
+                          }
+                        }
+                      }
+                    }
+                  } catch (_) {}
+
+                  // 若還缺少路線或裝置/心率資訊，從單趟頁面 HTML 補抓
+                  if (!item.latlngPoints || !item.average_heartrate || !item.device_name) {
+                    try {
+                      const pResp = await fetch('/activities/' + actId, { credentials: 'include' });
+                      if (pResp.ok) {
+                        const html = await pResp.text();
+                        if (!item.latlngPoints && !item.summary_polyline) {
+                          const polyMatch = html.match(/"summary_polyline"\s*:\s*"([^"]+)"/) || html.match(/"polyline"\s*:\s*"([^"]+)"/);
+                          if (polyMatch) {
+                            item.summary_polyline = polyMatch[1].replace(/\\\\/g, '\\\\');
+                          }
+                        }
+                        if (!item.average_heartrate) {
+                          const hrMatch = html.match(/"average_heartrate"\s*:\s*([0-9.]+)/);
+                          if (hrMatch) item.average_heartrate = parseFloat(hrMatch[1]);
+                        }
+                        if (!item.max_heartrate) {
+                          const maxHrMatch = html.match(/"max_heartrate"\s*:\s*([0-9.]+)/);
+                          if (maxHrMatch) item.max_heartrate = parseFloat(maxHrMatch[1]);
+                        }
+                        if (!item.device_name) {
+                          const devMatch = html.match(/"device_name"\s*:\s*"([^"]+)"/);
+                          if (devMatch) item.device_name = devMatch[1];
+                        }
+                        if (!item.gear_name) {
+                          const gearMatch = html.match(/"gear_name"\s*:\s*"([^"]+)"/);
+                          if (gearMatch) item.gear_name = gearMatch[1];
+                        }
+                      }
+                    } catch (_) {}
+                  }
+                })
+              );
+            }
+
+            if (allModels.length > 0) {
+              result.status = 200;
+              result.body = JSON.stringify({ models: allModels });
+            }
+
+            // 4. 最終 DOM 備援
             if (!result.body) {
               const fallback = [];
               const seen = new Set();
@@ -239,7 +374,7 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
       ''');
 
       final rawMessage = await completer.future.timeout(
-        const Duration(seconds: 20),
+        const Duration(seconds: 75),
         onTimeout: () => jsonEncode({
           'status': 408,
           'error': 'WebView 擷取逾時，請確認網路連線正常後重試。',
@@ -259,7 +394,7 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
       if (bodyText.isEmpty || status < 200 || status >= 300) {
         final detail = jsError.isNotEmpty ? '（$jsError）' : '';
         throw Exception(
-          'Strava 回應 HTTP $status$detail，請先登入後點擊左上角頭像進入「我的活動／訓練紀錄」頁面再試。',
+          'Strava 回應 HTTP $status$detail，請先登入後再試。',
         );
       }
 
@@ -317,8 +452,10 @@ class _StravaCookieLoginPageState extends State<StravaCookieLoginPage> {
                         )
                       : const Icon(Icons.cookie_outlined),
                   label: Text(
-                    _syncing ? '正在同步活動資料...' : '擷取 Cookie 並同步活動',
+                    _syncing ? _syncProgressText : '擷取 Cookie 並同步活動',
                     style: const TextStyle(fontWeight: FontWeight.bold),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
