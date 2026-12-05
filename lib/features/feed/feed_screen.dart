@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:share_plus/share_plus.dart';
 import '../../models/activity_record.dart';
 import '../../services/gemini_service.dart';
-import '../../services/live_track_service.dart';
 import '../../services/strava_service.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -17,7 +15,6 @@ class FeedScreen extends StatefulWidget {
 class _FeedScreenState extends State<FeedScreen> {
   List<ActivityRecord> _activities = [];
   bool _loading = false;
-  bool _liveActive = LiveTrackService.instance.isTracking;
 
   @override
   void initState() {
@@ -47,77 +44,33 @@ class _FeedScreenState extends State<FeedScreen> {
     }
   }
 
-  Future<void> _toggleLiveTrack() async {
-    if (_liveActive) {
-      await LiveTrackService.instance.stopTracking();
-      setState(() => _liveActive = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已結束運動並停止即時位置分享')));
-      }
-      return;
-    }
-
-    final url = await LiveTrackService.instance.startAndNotifyFriends();
-    if (url == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('⚠️ 請先開啟手機 GPS 並允許定位權限')));
-      }
-      return;
-    }
-
-    setState(() => _liveActive = true);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('已啟動背景定位並發送親友通知！'),
-          action: SnackBarAction(
-            label: '分享連結',
-            onPressed: () => Share.share('我開始運動了，點開地圖查看我的即時位置：$url'),
-          ),
-        ),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // 頂部一鍵 LiveTrack 通知列 + 同步按鈕
         Container(
           color: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _liveActive ? const Color(0xFFDC2626) : const Color(0xFFFC5200),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                  ),
-                  onPressed: _toggleLiveTrack,
-                  icon: Icon(_liveActive ? Icons.stop_circle : Icons.share_location, size: 20),
-                  label: Text(
-                    _liveActive ? '結束運動並停止通知' : '開始運動並發信通知親友',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                ),
+              Text(
+                '已快取 ${_activities.length} 筆運動紀錄',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700, fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
+              TextButton.icon(
                 onPressed: _loading ? null : _syncNow,
                 icon: _loading
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.sync, color: Color(0xFFFC5200)),
-                tooltip: '同步 Strava 紀錄',
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.sync, color: Color(0xFFFC5200), size: 18),
+                label: const Text('同步 Strava', style: TextStyle(color: Color(0xFFFC5200), fontWeight: FontWeight.bold)),
               ),
             ],
           ),
         ),
         Expanded(
           child: _activities.isEmpty
-              ? const Center(child: Text('尚無紀錄，請先至「我」登入 Strava 後點擊右上角同步'))
+              ? const Center(child: Text('尚無紀錄，請先至「我」登入 Strava 後點擊同步'))
               : ListView.builder(
                   padding: const EdgeInsets.all(10),
                   itemCount: _activities.length,

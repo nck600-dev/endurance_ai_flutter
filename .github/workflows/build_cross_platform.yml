@@ -1,4 +1,4 @@
-name: Build Android & iOS
+name: Build Android APK (Slim ARM64)
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build_android:
-    name: Build Android APK
+    name: Build Slim Android APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,9 +27,9 @@ jobs:
           rm -rf android
           flutter create --org com.endurance.ai --platforms=android .
           flutter pub get
-      - name: Configure Android Permissions & SDK Versions
+      - name: Configure Android Permissions & AGP
         run: |
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" \/>\n    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" \/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
           for sf in android/settings.gradle android/settings.gradle.kts; do
             if [ -f "$sf" ]; then
               sed -i 's/"8.1.0"/"8.1.4"/g' "$sf"
@@ -48,11 +48,12 @@ jobs:
           fi
       - name: Analyze Dart Code
         run: flutter analyze --no-fatal-infos
-      - name: Build Android APK
-        run: flutter build apk --debug
+      - name: Build Slim ARM64 Release APK
+        run: flutter build apk --release --target-platform android-arm64
       - name: Prepare Release Assets
         run: |
-          cp build/app/outputs/flutter-apk/app-debug.apk EnduranceAI-latest.apk
+          cp build/app/outputs/flutter-apk/app-release.apk EnduranceAI-latest.apk
+          ls -lh EnduranceAI-latest.apk
           printf '{"versionCode":%s,"versionName":"1.%s","apkUrl":"https://github.com/%s/releases/download/latest/EnduranceAI-latest.apk"}\n' "${GITHUB_RUN_NUMBER}" "${GITHUB_RUN_NUMBER}" "${GITHUB_REPOSITORY}" > version.json
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
@@ -68,37 +69,3 @@ jobs:
           files: |
             EnduranceAI-latest.apk
             version.json
-
-  build_ios:
-    name: Build iOS Unsigned IPA
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.27.0'
-          channel: 'stable'
-      - name: Bootstrap Clean iOS Project & Dependencies
-        run: |
-          rm -rf ios
-          flutter create --org com.endurance.ai --platforms=ios .
-          flutter pub get
-      - name: Inject iOS Location Permissions
-        run: |
-          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 用於運動期間記錄 GPS 軌跡與即時距離配速" ios/Runner/Info.plist
-          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 用於開啟 LiveTrack 後在背景持續更新位置並分享給親友" ios/Runner/Info.plist
-          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" ios/Runner/Info.plist
-          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string location" ios/Runner/Info.plist
-          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string fetch" ios/Runner/Info.plist
-      - name: Build iOS Runner (No Codesign)
-        run: flutter build ios --release --no-codesign
-      - name: Package Unsigned IPA
-        run: |
-          mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/
-          zip -r EnduranceAI-iOS-unsigned.ipa Payload
-      - name: Upload iOS Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: EnduranceAI-iOS-IPA
-          path: EnduranceAI-iOS-unsigned.ipa
