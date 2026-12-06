@@ -70,7 +70,7 @@ class StravaService {
       ));
     }
 
-    for (int i = 0; i < parsed.length && i < 10; i++) {
+    for (int i = 0; i < parsed.length && i < 12; i++) {
       parsed[i] = await enrichActivityDetail(parsed[i]);
     }
 
@@ -234,7 +234,7 @@ class StravaService {
       }
     }
 
-    for (int i = 0; i < fetched.length && i < 10; i++) {
+    for (int i = 0; i < fetched.length && i < 12; i++) {
       if (fetched[i].latLngPoints.isEmpty || fetched[i].avgHr.isEmpty) {
         fetched[i] = await enrichActivityDetail(fetched[i]);
       }
@@ -263,7 +263,9 @@ class StravaService {
           updated = updated.copyWith(
             avgHr: d['average_heartrate'] != null ? '${(d['average_heartrate'] as num).round()} bpm' : updated.avgHr,
             maxHr: d['max_heartrate'] != null ? '${(d['max_heartrate'] as num).round()} bpm' : updated.maxHr,
-            cadence: d['average_cadence'] != null ? '${((d['average_cadence'] as num) * (record.isRun ? 2 : 1)).round()} spm/rpm' : updated.cadence,
+            cadence: d['average_cadence'] != null
+                ? '${((d['average_cadence'] as num) * (record.isRun ? 2 : 1)).round()} ${record.isRun ? "spm" : "rpm"}'
+                : updated.cadence,
             gearName: d['gear']?['name']?.toString() ?? updated.gearName,
             deviceName: d['device_name']?.toString() ?? updated.deviceName,
             description: d['description']?.toString() ?? updated.description,
@@ -297,13 +299,22 @@ class StravaService {
           final hrMatch = RegExp(r'"average_heartrate"\s*:\s*([0-9.]+)').firstMatch(html) ??
               RegExp(r'Heart Rate.*?<strong>\s*([0-9]+)\s*<', dotAll: true).firstMatch(html);
           final maxHrMatch = RegExp(r'"max_heartrate"\s*:\s*([0-9.]+)').firstMatch(html);
+          final cadMatch = RegExp(r'"average_cadence"\s*:\s*([0-9.]+)').firstMatch(html);
           final gearMatch = RegExp(r'"gear_name"\s*:\s*"([^"]+)"').firstMatch(html);
           final devMatch = RegExp(r'"device_name"\s*:\s*"([^"]+)"').firstMatch(html);
           final descMatch = RegExp(r'"description"\s*:\s*"([^"]*)"').firstMatch(html);
 
+          String cadStr = updated.cadence;
+          if (cadMatch != null) {
+            final rawCad = double.parse(cadMatch.group(1)!);
+            final val = (rawCad * (record.isRun ? 2 : 1)).round();
+            cadStr = '$val ${record.isRun ? "spm" : "rpm"}';
+          }
+
           updated = updated.copyWith(
             avgHr: hrMatch != null ? '${double.parse(hrMatch.group(1)!).round()} bpm' : updated.avgHr,
             maxHr: maxHrMatch != null ? '${double.parse(maxHrMatch.group(1)!).round()} bpm' : updated.maxHr,
+            cadence: cadStr,
             gearName: gearMatch?.group(1) ?? updated.gearName,
             deviceName: devMatch?.group(1) ?? updated.deviceName,
             description: descMatch?.group(1) ?? updated.description,

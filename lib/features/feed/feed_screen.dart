@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:endurance_ai_flutter/models/activity_record.dart';
 import 'package:endurance_ai_flutter/services/strava_service.dart';
@@ -13,7 +14,8 @@ class _FeedScreenState extends State<FeedScreen> {
   List<ActivityRecord> _activities = [];
   bool _loading = true;
   bool _syncing = false;
-  int _selectedDays = 30; // 30: 1個月, 180: 半年, 365: 1年
+  int _selectedDays = 30;
+  final Set<int> _enrichingIds = {};
 
   @override
   void initState() {
@@ -28,6 +30,28 @@ class _FeedScreenState extends State<FeedScreen> {
       _activities = list;
       _loading = false;
     });
+    _bgEnrichMissingMaps(list);
+  }
+
+  Future<void> _bgEnrichMissingMaps(List<ActivityRecord> list) async {
+    int count = 0;
+    for (final a in list) {
+      if (!mounted || count >= 10) break;
+      if (a.latLngPoints.isEmpty && !_enrichingIds.contains(a.id)) {
+        _enrichingIds.add(a.id);
+        count++;
+        final updated = await StravaService.enrichActivityDetail(a);
+        if (!mounted) return;
+        if (updated.latLngPoints.isNotEmpty || updated.avgHr.isNotEmpty) {
+          final idx = _activities.indexWhere((e) => e.id == a.id);
+          if (idx != -1) {
+            setState(() {
+              _activities[idx] = updated;
+            });
+          }
+        }
+      }
+    }
   }
 
   Future<void> _handleSync() async {
@@ -53,89 +77,28 @@ class _FeedScreenState extends State<FeedScreen> {
     }
   }
 
-  void _showActivityDetail(ActivityRecord initial) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            var current = initial;
-            if (current.avgHr.isEmpty && current.gearName.isEmpty) {
-              StravaService.enrichActivityDetail(current).then((enriched) {
-                if (ctx.mounted) {
-                  setModalState(() => initial = enriched);
-                  _loadCache();
-                }
-              });
-            }
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        current.isRide ? Icons.directions_bike : Icons.directions_run,
-                        color: current.isRide ? Colors.lightBlue : Colors.deepOrange,
-                        size: 26,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          current.name,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      Text(current.date, style: TextStyle(color: Colors.grey.shade600)),
-                    ],
-                  ),
-                  const Divider(height: 24),
-                  Wrap(
-                    spacing: 20,
-                    runSpacing: 12,
-                    children: [
-                      _detailChip('距離', '${current.distKm.toStringAsFixed(2)} km'),
-                      _detailChip('時間', '${current.timeMin.round()} 分'),
-                      _detailChip(current.isRide ? '均速' : '配速', current.paceOrSpeed),
-                      if (current.elevGain.isNotEmpty) _detailChip('爬升', current.elevGain),
-                      if (current.avgHr.isNotEmpty) _detailChip('平均心率', current.avgHr),
-                      if (current.maxHr.isNotEmpty) _detailChip('最大心率', current.maxHr),
-                      if (current.cadence.isNotEmpty) _detailChip('步頻/踏頻', current.cadence),
-                      if (current.gearName.isNotEmpty) _detailChip('裝備', current.gearName),
-                      if (current.deviceName.isNotEmpty) _detailChip('裝置', current.deviceName),
-                    ],
-                  ),
-                  if (current.description.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Text(current.description, style: TextStyle(color: Colors.grey.shade700)),
-                  ],
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
+  String _formatDuration(double timeMin) {
+    final totalMin = timeMin.round();
+    if (totalMin < 60) return '$totalMin 分';
+    final h = totalMin ~/ 60;
+    final m = totalMin % 60;
+    return '$h小時 ${m.toString().padLeft(2, '0')}分';
   }
 
-  Widget _detailChip(String label, String value) {
-    return SizedBox(
-      width: 105,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-          const SizedBox(height: 2),
-          Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-        ],
+  Future<void> _openActivityDetail(ActivityRecord record) async {
+    final updated = await Navigator.of(context).push<ActivityRecord>(
+      MaterialPageRoute(
+        builder: (_) => ActivityDetailScreen(record: record),
       ),
     );
+    if (updated != null && mounted) {
+      final idx = _activities.indexWhere((e) => e.id == updated.id);
+      if (idx != -1) {
+        setState(() {
+          _activities[idx] = updated;
+        });
+      }
+    }
   }
 
   Widget _buildSegmentedRange() {
@@ -157,17 +120,17 @@ class _FeedScreenState extends State<FeedScreen> {
           return GestureDetector(
             onTap: _syncing ? null : () => setState(() => _selectedDays = opt.days),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
+              duration: const Duration(milliseconds: 140),
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
                 color: active ? Colors.white : Colors.transparent,
                 borderRadius: BorderRadius.circular(6),
                 boxShadow: active
-                    ? [
+                    ? const [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.06),
+                          color: Color(0x14000000),
                           blurRadius: 2,
-                          offset: const Offset(0, 1),
+                          offset: Offset(0, 1),
                         ),
                       ]
                     : null,
@@ -177,7 +140,7 @@ class _FeedScreenState extends State<FeedScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: active ? FontWeight.bold : FontWeight.w500,
-                  color: active ? Colors.deepOrange : Colors.grey.shade700,
+                  color: active ? const Color(0xFFFC4C02) : Colors.grey.shade700,
                 ),
               ),
             ),
@@ -190,135 +153,753 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade50,
-              border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-            ),
-            child: Row(
-              children: [
-                Text(
-                  '${_activities.length} 筆紀錄',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.grey.shade600,
-                  ),
-                ),
-                const Spacer(),
-                _buildSegmentedRange(),
-                const SizedBox(width: 8),
-                SizedBox(
-                  height: 30,
-                  child: FilledButton.tonalIcon(
-                    onPressed: _syncing ? null : _handleSync,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.deepOrange.withValues(alpha: 0.12),
-                      foregroundColor: Colors.deepOrange,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      backgroundColor: const Color(0xFFF3F3F5),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    '${_activities.length} 筆紀錄',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade700,
                     ),
-                    icon: const Icon(Icons.sync, size: 15),
-                    label: Text(
-                      _syncing ? '同步中' : '同步',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                  ),
+                  const Spacer(),
+                  _buildSegmentedRange(),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    height: 30,
+                    child: FilledButton.tonalIcon(
+                      onPressed: _syncing ? null : _handleSync,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0x1FFC4C02),
+                        foregroundColor: const Color(0xFFFC4C02),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      icon: const Icon(Icons.sync, size: 15),
+                      label: Text(
+                        _syncing ? '同步中' : '同步',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_syncing)
+              const LinearProgressIndicator(
+                minHeight: 2,
+                color: Color(0xFFFC4C02),
+                backgroundColor: Colors.transparent,
+              ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _activities.isEmpty
+                      ? Center(
+                          child: Text(
+                            '尚無運動紀錄，請選擇範圍並點擊「同步」',
+                            style: TextStyle(color: Colors.grey.shade600),
+                          ),
+                        )
+                      : RefreshIndicator(
+                          color: const Color(0xFFFC4C02),
+                          onRefresh: _handleSync,
+                          child: ListView.separated(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            itemCount: _activities.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            itemBuilder: (ctx, i) {
+                              final a = _activities[i];
+                              return _buildStravaCard(a);
+                            },
+                          ),
+                        ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStravaCard(ActivityRecord a) {
+    final accentColor = a.isRide ? const Color(0xFF0288D1) : const Color(0xFFFC4C02);
+    final subtitleParts = <String>[
+      a.date,
+      if (a.deviceName.isNotEmpty) a.deviceName,
+    ];
+
+    return Material(
+      color: Colors.white,
+      child: InkWell(
+        onTap: () => _openActivityDetail(a),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. 選手頭像與日期/裝置資訊列（Strava 頂部樣式）
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 17,
+                    backgroundColor: const Color(0x1FFC4C02),
+                    child: Icon(
+                      a.isRide ? Icons.directions_bike : Icons.directions_run,
+                      size: 18,
+                      color: accentColor,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '草港.芋 芋.學友',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          subtitleParts.join(' · '),
+                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, size: 20, color: Colors.grey.shade400),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              // 2. 運動名稱標題
+              Row(
+                children: [
+                  Icon(
+                    a.isRide ? Icons.pedal_bike : Icons.directions_run,
+                    size: 20,
+                    color: Colors.black87,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      a.name,
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // 3. Strava 三欄數據列（距離 / 配速或均速 / 時間）
+              Row(
+                children: [
+                  Expanded(
+                    child: _statColumn(
+                      '距離',
+                      '${a.distKm.toStringAsFixed(2)} 公里',
+                    ),
+                  ),
+                  Expanded(
+                    child: _statColumn(
+                      a.isRide ? '均速' : '配速',
+                      a.paceOrSpeed,
+                    ),
+                  ),
+                  Expanded(
+                    child: _statColumn(
+                      '時間',
+                      _formatDuration(a.timeMin),
+                    ),
+                  ),
+                ],
+              ),
+
+              // 4. 補充生理與爬升標籤（若有心率或爬升資料）
+              if (a.avgHr.isNotEmpty || a.elevGain.isNotEmpty || a.cadence.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    if (a.avgHr.isNotEmpty)
+                      _miniBadge(Icons.favorite, '均心 ${a.avgHr}', Colors.redAccent),
+                    if (a.elevGain.isNotEmpty)
+                      _miniBadge(Icons.terrain, '爬升 ${a.elevGain}', Colors.teal),
+                    if (a.cadence.isNotEmpty)
+                      _miniBadge(Icons.speed, a.cadence, Colors.indigo),
+                  ],
+                ),
+              ],
+
+              // 5. 活動備註摘要
+              if (a.description.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  a.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
+                ),
+              ],
+
+              // 6. 內嵌 GPS 路線軌跡預覽圖
+              if (a.latLngPoints.length >= 2) ...[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: SizedBox(
+                    height: 165,
+                    width: double.infinity,
+                    child: RouteMapPreview(
+                      points: a.latLngPoints,
+                      strokeColor: accentColor,
+                      showLabels: false,
                     ),
                   ),
                 ),
               ],
-            ),
+            ],
           ),
-          if (_syncing)
-            const LinearProgressIndicator(
-              minHeight: 2,
-              color: Colors.deepOrange,
-              backgroundColor: Colors.transparent,
+        ),
+      ),
+    );
+  }
+
+  Widget _statColumn(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: Colors.black87),
+        ),
+      ],
+    );
+  }
+
+  Widget _miniBadge(IconData icon, String text, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: color),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: TextStyle(fontSize: 12, color: Colors.grey.shade700, fontWeight: FontWeight.w500),
+        ),
+      ],
+    );
+  }
+}
+
+class ActivityDetailScreen extends StatefulWidget {
+  final ActivityRecord record;
+  const ActivityDetailScreen({super.key, required this.record});
+
+  @override
+  State<ActivityDetailScreen> createState() => _ActivityDetailScreenState();
+}
+
+class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
+  late ActivityRecord _record;
+  bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _record = widget.record;
+    if (_record.latLngPoints.isEmpty || _record.avgHr.isEmpty || _record.cadence.isEmpty) {
+      _refreshDetail();
+    }
+  }
+
+  Future<void> _refreshDetail() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    final updated = await StravaService.enrichActivityDetail(_record);
+    if (!mounted) return;
+    setState(() {
+      _record = updated;
+      _refreshing = false;
+    });
+  }
+
+  String _formatFullDuration(double timeMin) {
+    final totalSec = (timeMin * 60).round();
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accentColor = _record.isRide ? const Color(0xFF0288D1) : const Color(0xFFFC4C02);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_record);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF3F3F5),
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(_record),
+          ),
+          title: Text(
+            _record.isRide ? '單車訓練詳情' : '跑步訓練詳情',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          ),
+          actions: [
+            IconButton(
+              tooltip: '重新抓取 Strava 完整數據',
+              onPressed: _refreshing ? null : _refreshDetail,
+              icon: _refreshing
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
             ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _activities.isEmpty
-                    ? Center(
-                        child: Text(
-                          '尚無運動紀錄，請選擇範圍並點擊「同步」',
-                          style: TextStyle(color: Colors.grey.shade600),
-                        ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: _handleSync,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.all(12),
-                          itemCount: _activities.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 10),
-                          itemBuilder: (ctx, i) {
-                            final a = _activities[i];
-                            return Card(
-                              elevation: 0,
-                              color: Colors.grey.shade100,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: () => _showActivityDetail(a),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(14),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Icon(
-                                            a.isRide ? Icons.directions_bike : Icons.directions_run,
-                                            color: a.isRide ? Colors.lightBlue : Colors.deepOrange,
-                                            size: 20,
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              a.name,
-                                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          Text(
-                                            a.date,
-                                            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          _metricCol('距離', '${a.distKm.toStringAsFixed(2)} km'),
-                                          _metricCol(a.isRide ? '均速' : '配速', a.paceOrSpeed),
-                                          _metricCol('時間', '${a.timeMin.round()} 分'),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
+          ],
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. 大型可縮放 GPS 路線地圖
+              if (_record.latLngPoints.length >= 2)
+                Container(
+                  color: Colors.white,
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 260,
+                        width: double.infinity,
+                        child: InteractiveViewer(
+                          minScale: 1.0,
+                          maxScale: 4.5,
+                          child: RouteMapPreview(
+                            points: _record.latLngPoints,
+                            strokeColor: accentColor,
+                            showLabels: true,
+                          ),
                         ),
                       ),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        color: Colors.grey.shade100,
+                        child: Text(
+                          '雙指或滾輪可縮放檢視路線軌跡（共 ${_record.latLngPoints.length} 個 GPS 座標點）',
+                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // 2. 活動標題與選手基本資訊卡
+              Container(
+                width: double.infinity,
+                color: Colors.white,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: const Color(0x1FFC4C02),
+                          child: Icon(
+                            _record.isRide ? Icons.directions_bike : Icons.directions_run,
+                            color: accentColor,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '草港.芋 芋.學友',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              '${_record.date}${_record.deviceName.isNotEmpty ? " · ${_record.deviceName}" : ""}',
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      _record.name,
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+                    ),
+                    if (_record.description.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _record.description,
+                        style: TextStyle(fontSize: 14, color: Colors.grey.shade800, height: 1.4),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // 3. 核心運動指標網格（Strava 詳情頁六宮格）
+              Container(
+                width: double.infinity,
+                color: Colors.white,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '核心數據分析',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _detailMetricBox(
+                            '總距離',
+                            '${_record.distKm.toStringAsFixed(2)} km',
+                            Icons.straighten,
+                            accentColor,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _detailMetricBox(
+                            '移動時間',
+                            _formatFullDuration(_record.timeMin),
+                            Icons.timer_outlined,
+                            Colors.blueGrey,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _detailMetricBox(
+                            _record.isRide ? '平均時速' : '平均配速',
+                            _record.paceOrSpeed,
+                            Icons.speed,
+                            Colors.deepOrange,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _detailMetricBox(
+                            '總爬升高度',
+                            _record.elevGain.isNotEmpty ? _record.elevGain : '--',
+                            Icons.terrain,
+                            Colors.teal,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _detailMetricBox(
+                            '平均心率',
+                            _record.avgHr.isNotEmpty ? _record.avgHr : '--',
+                            Icons.favorite_border,
+                            Colors.redAccent,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _detailMetricBox(
+                            '最大心率',
+                            _record.maxHr.isNotEmpty ? _record.maxHr : '--',
+                            Icons.favorite,
+                            Colors.red.shade700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _detailMetricBox(
+                            _record.isRide ? '平均踏頻' : '平均步頻',
+                            _record.cadence.isNotEmpty ? _record.cadence : '--',
+                            Icons.directions_walk,
+                            Colors.indigo,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _detailMetricBox(
+                            '運動類型',
+                            _record.isRide ? '公路車 / 單車' : '路跑',
+                            _record.isRide ? Icons.directions_bike : Icons.directions_run,
+                            accentColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // 4. 裝備與紀錄裝置資訊
+              Container(
+                width: double.infinity,
+                color: Colors.white,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '裝備與裝置紀錄',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    _infoRow(
+                      Icons.watch,
+                      '紀錄裝置',
+                      _record.deviceName.isNotEmpty ? _record.deviceName : '未提供裝置名稱',
+                    ),
+                    const Divider(height: 20),
+                    _infoRow(
+                      _record.isRide ? Icons.pedal_bike : Icons.hiking,
+                      '使用裝備',
+                      _record.gearName.isNotEmpty ? _record.gearName : '未指定鞋款或車款',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailMetricBox(String label, String value, IconData icon, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F7F9),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+              Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
         ],
       ),
     );
   }
 
-  Widget _metricCol(String label, String val) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _infoRow(IconData icon, String title, String value) {
+    return Row(
       children: [
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-        const SizedBox(height: 2),
-        Text(val, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        Icon(icon, size: 20, color: Colors.grey.shade700),
+        const SizedBox(width: 12),
+        Text(title, style: TextStyle(fontSize: 13.5, color: Colors.grey.shade600)),
+        const Spacer(),
+        Flexible(
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
     );
+  }
+}
+
+class RouteMapPreview extends StatelessWidget {
+  final List<List<double>> points;
+  final Color strokeColor;
+  final bool showLabels;
+
+  const RouteMapPreview({
+    super.key,
+    required this.points,
+    this.strokeColor = const Color(0xFFFC4C02),
+    this.showLabels = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _RouteMapPainter(
+        points: points,
+        strokeColor: strokeColor,
+        showLabels: showLabels,
+      ),
+    );
+  }
+}
+
+class _RouteMapPainter extends CustomPainter {
+  final List<List<double>> points;
+  final Color strokeColor;
+  final bool showLabels;
+
+  _RouteMapPainter({
+    required this.points,
+    required this.strokeColor,
+    required this.showLabels,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. 仿 Strava 淺米灰地形圖底色
+    final bgPaint = Paint()..color = const Color(0xFFECEAE2);
+    canvas.drawRect(Offset.zero & size, bgPaint);
+
+    // 2. 繪製地圖經緯網格與街區紋理線
+    final gridPaint = Paint()
+      ..color = const Color(0xFFDFDDD3)
+      ..strokeWidth = 1.0;
+    const step = 28.0;
+    for (double x = step; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    if (points.length < 2) return;
+
+    double minLat = points.first[0], maxLat = points.first[0];
+    double minLng = points.first[1], maxLng = points.first[1];
+    for (final p in points) {
+      if (p[0] < minLat) minLat = p[0];
+      if (p[0] > maxLat) maxLat = p[0];
+      if (p[1] < minLng) minLng = p[1];
+      if (p[1] > maxLng) maxLng = p[1];
+    }
+
+    final midLatRad = ((minLat + maxLat) / 2.0) * math.pi / 180.0;
+    final lngScale = math.cos(midLatRad).abs().clamp(0.2, 1.0);
+
+    final latSpan = math.max(maxLat - minLat, 0.0005);
+    final lngSpan = math.max((maxLng - minLng) * lngScale, 0.0005);
+
+    const pad = 22.0;
+    final drawW = math.max(size.width - pad * 2, 10.0);
+    final drawH = math.max(size.height - pad * 2, 10.0);
+    final scale = math.min(drawW / lngSpan, drawH / latSpan);
+
+    final routeW = lngSpan * scale;
+    final routeH = latSpan * scale;
+    final offsetX = (size.width - routeW) / 2.0;
+    final offsetY = (size.height - routeH) / 2.0;
+
+    Offset toCanvas(List<double> pt) {
+      final x = offsetX + ((pt[1] - minLng) * lngScale) * scale;
+      final y = offsetY + (maxLat - pt[0]) * scale;
+      return Offset(x, y);
+    }
+
+    final path = Path();
+    final firstOffset = toCanvas(points.first);
+    path.moveTo(firstOffset.dx, firstOffset.dy);
+    for (int i = 1; i < points.length; i++) {
+      final o = toCanvas(points[i]);
+      path.lineTo(o.dx, o.dy);
+    }
+
+    // 3. 軌跡外框描邊（提升辨識度）
+    final casingPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, casingPaint);
+
+    // 4. Strava 橘 / 單車藍主軌跡線
+    final routePaint = Paint()
+      ..color = strokeColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, routePaint);
+
+    // 5. 起點（綠點）與終點（黑紅點）標記
+    final startPt = firstOffset;
+    final endPt = toCanvas(points.last);
+
+    canvas.drawCircle(startPt, 5.5, Paint()..color = Colors.white);
+    canvas.drawCircle(startPt, 4.0, Paint()..color = const Color(0xFF2E7D32));
+
+    canvas.drawCircle(endPt, 5.5, Paint()..color = Colors.white);
+    canvas.drawCircle(endPt, 4.0, Paint()..color = const Color(0xFF212121));
+
+    if (showLabels) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${minLat.toStringAsFixed(4)}, ${minLng.toStringAsFixed(4)}',
+          style: const TextStyle(fontSize: 10, color: Color(0xFF6E6D66)),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(10, size.height - tp.height - 6));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RouteMapPainter oldDelegate) {
+    return oldDelegate.points != points || oldDelegate.strokeColor != strokeColor;
   }
 }
