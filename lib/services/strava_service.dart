@@ -66,7 +66,7 @@ class StravaService {
         distKm: double.parse(distKm.toStringAsFixed(2)),
         timeMin: double.parse(timeMin.toStringAsFixed(1)),
         paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
-        elevGain: (m['elevation_gain'] ?? '').toString(),
+        elevGain: ActivityRecord.cleanElevGain((m['elevation_gain'] ?? '').toString()),
       ));
     }
 
@@ -100,6 +100,8 @@ class StravaService {
     for (final r in newRecords) {
       final old = map[r.id];
       if (old != null) {
+        final cleanDesc = ActivityRecord.cleanDescription(r.description);
+        final oldCleanDesc = ActivityRecord.cleanDescription(old.description);
         map[r.id] = r.copyWith(
           date: r.date.isNotEmpty ? r.date : old.date,
           type: r.type,
@@ -110,7 +112,7 @@ class StravaService {
           cadence: r.cadence.isNotEmpty ? r.cadence : old.cadence,
           gearName: r.gearName.isNotEmpty ? r.gearName : old.gearName,
           deviceName: r.deviceName.isNotEmpty ? r.deviceName : old.deviceName,
-          description: r.description.isNotEmpty ? r.description : old.description,
+          description: cleanDesc.isNotEmpty ? cleanDesc : oldCleanDesc,
           latLngPoints: r.latLngPoints.isNotEmpty ? r.latLngPoints : old.latLngPoints,
         );
       } else {
@@ -227,7 +229,7 @@ class StravaService {
             distKm: double.parse(distKm.toStringAsFixed(2)),
             timeMin: double.parse(timeMin.toStringAsFixed(1)),
             paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
-            elevGain: (m['elevation_gain'] ?? '').toString(),
+            elevGain: ActivityRecord.cleanElevGain((m['elevation_gain'] ?? '').toString()),
           ));
         }
         if (reachedOlder) break;
@@ -268,7 +270,7 @@ class StravaService {
                 : updated.cadence,
             gearName: d['gear']?['name']?.toString() ?? updated.gearName,
             deviceName: d['device_name']?.toString() ?? updated.deviceName,
-            description: d['description']?.toString() ?? updated.description,
+            description: ActivityRecord.cleanDescription(d['description']?.toString() ?? updated.description),
             latLngPoints: poly.isNotEmpty ? decodePolyline(poly) : updated.latLngPoints,
           );
         }
@@ -303,6 +305,16 @@ class StravaService {
           final gearMatch = RegExp(r'"gear_name"\s*:\s*"([^"]+)"').firstMatch(html);
           final devMatch = RegExp(r'"device_name"\s*:\s*"([^"]+)"').firstMatch(html);
           final descMatch = RegExp(r'"description"\s*:\s*"([^"]*)"').firstMatch(html);
+          final polyMatch = RegExp(r'"(?:summary_)?polyline"\s*:\s*"([^"]+)"').firstMatch(html);
+
+          List<List<double>> fallbackPts = updated.latLngPoints;
+          if (fallbackPts.isEmpty && polyMatch != null) {
+            try {
+              final rawPoly = jsonDecode('"${polyMatch.group(1)!}"').toString();
+              final decoded = decodePolyline(rawPoly);
+              if (decoded.length >= 2) fallbackPts = decoded;
+            } catch (_) {}
+          }
 
           String cadStr = updated.cadence;
           if (cadMatch != null) {
@@ -311,13 +323,16 @@ class StravaService {
             cadStr = '$val ${record.isRun ? "spm" : "rpm"}';
           }
 
+          final parsedDesc = ActivityRecord.cleanDescription(descMatch?.group(1) ?? '');
+
           updated = updated.copyWith(
             avgHr: hrMatch != null ? '${double.parse(hrMatch.group(1)!).round()} bpm' : updated.avgHr,
             maxHr: maxHrMatch != null ? '${double.parse(maxHrMatch.group(1)!).round()} bpm' : updated.maxHr,
             cadence: cadStr,
             gearName: gearMatch?.group(1) ?? updated.gearName,
             deviceName: devMatch?.group(1) ?? updated.deviceName,
-            description: descMatch?.group(1) ?? updated.description,
+            description: parsedDesc.isNotEmpty ? parsedDesc : updated.description,
+            latLngPoints: fallbackPts,
           );
         }
       }

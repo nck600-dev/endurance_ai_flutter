@@ -50,7 +50,7 @@ class _MainShellPageState extends State<MainShellPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: (_idx == 0 || _idx == 1) ? null : AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
         title: Text(_titles[_idx], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19)),

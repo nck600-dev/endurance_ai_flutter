@@ -33,6 +33,22 @@ class ActivityRecord {
     this.latLngPoints = const [],
   });
 
+  static String cleanDescription(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('Strava connects millions of runners')) return '';
+    return trimmed;
+  }
+
+  static String cleanElevGain(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (RegExp(r'^\d+(\.\d+)?$').hasMatch(trimmed)) {
+      return '$trimmed m';
+    }
+    return trimmed;
+  }
+
   static String normalizeType(String rawType, String name, double distKm, double timeMin) {
     final t = rawType.toLowerCase();
     final n = name.toLowerCase();
@@ -79,13 +95,13 @@ class ActivityRecord {
       distKm: distKm,
       timeMin: timeMin,
       paceOrSpeed: paceOrSpeed ?? this.paceOrSpeed,
-      elevGain: elevGain ?? this.elevGain,
+      elevGain: cleanElevGain(elevGain ?? this.elevGain),
       avgHr: avgHr ?? this.avgHr,
       maxHr: maxHr ?? this.maxHr,
       cadence: cadence ?? this.cadence,
       gearName: gearName ?? this.gearName,
       deviceName: deviceName ?? this.deviceName,
-      description: description ?? this.description,
+      description: cleanDescription(description ?? this.description),
       latLngPoints: latLngPoints ?? this.latLngPoints,
     );
   }
@@ -98,13 +114,13 @@ class ActivityRecord {
         'distKm': distKm,
         'timeMin': timeMin,
         'paceOrSpeed': paceOrSpeed,
-        'elevGain': elevGain,
+        'elevGain': cleanElevGain(elevGain),
         'avgHr': avgHr,
         'maxHr': maxHr,
         'cadence': cadence,
         'gearName': gearName,
         'deviceName': deviceName,
-        'description': description,
+        'description': cleanDescription(description),
         'latLngPoints': latLngPoints,
       };
 
@@ -131,13 +147,13 @@ class ActivityRecord {
       distKm: distKm,
       timeMin: timeMin,
       paceOrSpeed: pace,
-      elevGain: (json['elevGain'] ?? '').toString(),
+      elevGain: cleanElevGain((json['elevGain'] ?? '').toString()),
       avgHr: (json['avgHr'] ?? '').toString(),
       maxHr: (json['maxHr'] ?? '').toString(),
       cadence: (json['cadence'] ?? '').toString(),
       gearName: (json['gearName'] ?? '').toString(),
       deviceName: (json['deviceName'] ?? '').toString(),
-      description: (json['description'] ?? '').toString(),
+      description: cleanDescription((json['description'] ?? '').toString()),
       latLngPoints: pts,
     );
   }
