@@ -292,35 +292,37 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.directions_run, size: 12, color: Colors.deepOrange),
-                                        const SizedBox(width: 2),
-                                        Text(
-                                          '${weekRunKm.toStringAsFixed(1)}k',
-                                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
-                                        ),
-                                      ],
+                                  if (weekRunKm > 0)
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.directions_run, size: 12, color: Colors.deepOrange),
+                                          const SizedBox(width: 2),
+                                          Text(
+                                            '${weekRunKm.toStringAsFixed(1)}k',
+                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.directions_bike, size: 12, color: Colors.lightBlue),
-                                        const SizedBox(width: 2),
-                                        Text(
-                                          '${weekRideKm.toStringAsFixed(1)}k',
-                                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
-                                        ),
-                                      ],
+                                  if (weekRunKm > 0 && weekRideKm > 0) const SizedBox(height: 2),
+                                  if (weekRideKm > 0)
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.directions_bike, size: 12, color: Colors.lightBlue),
+                                          const SizedBox(width: 2),
+                                          Text(
+                                            '${weekRideKm.toStringAsFixed(1)}k',
+                                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),

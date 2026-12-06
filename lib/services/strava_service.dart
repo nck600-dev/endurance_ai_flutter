@@ -70,7 +70,7 @@ class StravaService {
       ));
     }
 
-    for (int i = 0; i < parsed.length && i < 12; i++) {
+    for (int i = 0; i < parsed.length && i < 10; i++) {
       parsed[i] = await enrichActivityDetail(parsed[i]);
     }
 
@@ -122,7 +122,7 @@ class StravaService {
     await prefs.setString(_cacheKey, jsonEncode(merged.map((e) => e.toJson()).toList()));
   }
 
-  static Future<String> syncActivities({int pages = 5}) async {
+  static Future<String> syncActivities({int days = 30}) async {
     final prefs = await SharedPreferences.getInstance();
     final cookie = prefs.getString(_cookieKey) ?? '';
     final token = prefs.getString(_tokenKey) ?? '';
@@ -131,62 +131,78 @@ class StravaService {
       throw Exception('尚未登入 Strava，請先至「我」開啟 Strava 網頁登入');
     }
 
+    final cutoff = DateTime.now().subtract(Duration(days: days + 1));
+    final cutoffStr =
+        '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
+    final maxPages = days <= 35 ? 4 : (days <= 190 ? 15 : 30);
     final fetched = <ActivityRecord>[];
 
     if (token.isNotEmpty) {
-      final res = await http.get(
-        Uri.parse('https://www.strava.com/api/v3/athlete/activities?per_page=150'),
-        headers: {'Authorization': 'Bearer $token'},
-      );
-      if (res.statusCode != 200) {
-        throw Exception('Strava API 驗證失敗 (HTTP ${res.statusCode})');
-      }
-      final list = jsonDecode(res.body) as List;
-      for (final item in list) {
-        final id = (item['id'] as num).toInt();
-        final distKm = ((item['distance'] as num?)?.toDouble() ?? 0) / 1000.0;
-        final movingSec = (item['moving_time'] as num?)?.toDouble() ?? 0;
-        final timeMin = movingSec / 60.0;
-        final name = (item['name'] ?? 'Strava 運動').toString();
-        final type = ActivityRecord.normalizeType(_extractRawType(item as Map), name, distKm, timeMin);
-        final dateStr = (item['start_date_local'] ?? '').toString().split('T').first;
-        final summaryPoly = item['map']?['summary_polyline']?.toString() ?? '';
-        final pts = summaryPoly.isNotEmpty ? decodePolyline(summaryPoly) : <List<double>>[];
-        final avgHr = item['average_heartrate'] != null ? '${(item['average_heartrate'] as num).round()} bpm' : '';
-        final maxHr = item['max_heartrate'] != null ? '${(item['max_heartrate'] as num).round()} bpm' : '';
-        final elev = item['total_elevation_gain'] != null ? '${(item['total_elevation_gain'] as num).round()} m' : '';
+      final afterEpoch = cutoff.millisecondsSinceEpoch ~/ 1000;
+      for (int p = 1; p <= maxPages; p++) {
+        final res = await http.get(
+          Uri.parse('https://www.strava.com/api/v3/athlete/activities?after=$afterEpoch&page=$p&per_page=100'),
+          headers: {'Authorization': 'Bearer $token'},
+        );
+        if (res.statusCode == 401 || res.statusCode == 403) {
+          throw Exception('Strava 授權已過期 (HTTP ${res.statusCode})，請至「我」重新登入');
+        }
+        if (res.statusCode != 200) {
+          if (p == 1) throw Exception('Strava API 連線失敗 (HTTP ${res.statusCode})');
+          break;
+        }
+        final list = jsonDecode(res.body) as List;
+        if (list.isEmpty) break;
+        for (final item in list) {
+          final id = (item['id'] as num).toInt();
+          final distKm = ((item['distance'] as num?)?.toDouble() ?? 0) / 1000.0;
+          final movingSec = (item['moving_time'] as num?)?.toDouble() ?? 0;
+          final timeMin = movingSec / 60.0;
+          final name = (item['name'] ?? 'Strava 運動').toString();
+          final type = ActivityRecord.normalizeType(_extractRawType(item as Map), name, distKm, timeMin);
+          final dateStr = (item['start_date_local'] ?? '').toString().split('T').first;
+          final summaryPoly = item['map']?['summary_polyline']?.toString() ?? '';
+          final pts = summaryPoly.isNotEmpty ? decodePolyline(summaryPoly) : <List<double>>[];
+          final avgHr = item['average_heartrate'] != null ? '${(item['average_heartrate'] as num).round()} bpm' : '';
+          final maxHr = item['max_heartrate'] != null ? '${(item['max_heartrate'] as num).round()} bpm' : '';
+          final elev = item['total_elevation_gain'] != null ? '${(item['total_elevation_gain'] as num).round()} m' : '';
 
-        fetched.add(ActivityRecord(
-          id: id,
-          date: dateStr,
-          type: type,
-          name: name,
-          distKm: double.parse(distKm.toStringAsFixed(2)),
-          timeMin: double.parse(timeMin.toStringAsFixed(1)),
-          paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
-          elevGain: elev,
-          avgHr: avgHr,
-          maxHr: maxHr,
-          latLngPoints: pts,
-        ));
+          fetched.add(ActivityRecord(
+            id: id,
+            date: dateStr,
+            type: type,
+            name: name,
+            distKm: double.parse(distKm.toStringAsFixed(2)),
+            timeMin: double.parse(timeMin.toStringAsFixed(1)),
+            paceOrSpeed: _formatPaceOrSpeed(type, distKm, timeMin),
+            elevGain: elev,
+            avgHr: avgHr,
+            maxHr: maxHr,
+            latLngPoints: pts,
+          ));
+        }
       }
     } else {
-      for (int p = 1; p <= pages; p++) {
+      for (int p = 1; p <= maxPages; p++) {
         final res = await http.get(
-          Uri.parse('https://www.strava.com/athlete/training_activities?page=$p&per_page=40'),
+          Uri.parse('https://www.strava.com/athlete/training_activities?page=$p&per_page=50'),
           headers: {
             'Cookie': cookie,
             'X-Requested-With': 'XMLHttpRequest',
             'Accept': 'application/json',
           },
         );
+        if (res.statusCode == 401 || res.statusCode == 403) {
+          throw Exception('Strava 登入已過期 (HTTP ${res.statusCode})，請至「我」重新登入');
+        }
         if (res.statusCode != 200) {
-          if (p == 1) throw Exception('Strava 連線逾時 (HTTP ${res.statusCode})，請重新登入');
+          if (p == 1) throw Exception('Strava 連線失敗 (HTTP ${res.statusCode})，請重新登入');
           break;
         }
         final data = jsonDecode(res.body);
         final models = (data['models'] as List?) ?? [];
         if (models.isEmpty) break;
+        bool reachedOlder = false;
         for (final m in models) {
           if (m is! Map) continue;
           final id = (m['id'] as num).toInt();
@@ -196,10 +212,16 @@ class StravaService {
           final name = (m['name'] ?? '運動紀錄').toString();
           final type = ActivityRecord.normalizeType(_extractRawType(m), name, distKm, timeMin);
           final rawDate = (m['start_date_local_raw'] ?? m['start_time'] ?? '').toString();
+          final dateStr = _normalizeDate(rawDate);
+
+          if (dateStr.compareTo(cutoffStr) < 0) {
+            reachedOlder = true;
+            continue;
+          }
 
           fetched.add(ActivityRecord(
             id: id,
-            date: _normalizeDate(rawDate),
+            date: dateStr,
             type: type,
             name: name,
             distKm: double.parse(distKm.toStringAsFixed(2)),
@@ -208,17 +230,19 @@ class StravaService {
             elevGain: (m['elevation_gain'] ?? '').toString(),
           ));
         }
+        if (reachedOlder) break;
       }
     }
 
-    for (int i = 0; i < fetched.length && i < 12; i++) {
+    for (int i = 0; i < fetched.length && i < 10; i++) {
       if (fetched[i].latLngPoints.isEmpty || fetched[i].avgHr.isEmpty) {
         fetched[i] = await enrichActivityDetail(fetched[i]);
       }
     }
 
     await saveActivities(fetched);
-    return '已同步 ${fetched.length} 筆運動紀錄';
+    final label = days <= 35 ? '近 1 個月' : (days <= 190 ? '近半年' : '近 1 年');
+    return '已同步 $label共 ${fetched.length} 筆運動紀錄';
   }
 
   static Future<ActivityRecord> enrichActivityDetail(ActivityRecord record) async {
