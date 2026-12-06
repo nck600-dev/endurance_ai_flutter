@@ -108,16 +108,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final now = DateTime.now();
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('月報表', style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(
-            tooltip: '重新整理',
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadData,
-          ),
-        ],
-      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
@@ -125,21 +115,39 @@ class _CalendarScreenState extends State<CalendarScreen> {
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.chevron_left),
-                          onPressed: () => _changeMonth(-1),
+                        const SizedBox(width: 32),
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.chevron_left),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _changeMonth(-1),
+                              ),
+                              Text(
+                                '$year 年 $month 月 訓練月報表',
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.chevron_right),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _changeMonth(1),
+                              ),
+                            ],
+                          ),
                         ),
-                        Text(
-                          '$year 年 $month 月 訓練月報表',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.chevron_right),
-                          onPressed: () => _changeMonth(1),
+                        SizedBox(
+                          width: 32,
+                          child: IconButton(
+                            tooltip: '重新整理',
+                            padding: EdgeInsets.zero,
+                            icon: Icon(Icons.refresh, size: 20, color: Colors.grey.shade700),
+                            onPressed: _loadData,
+                          ),
                         ),
                       ],
                     ),

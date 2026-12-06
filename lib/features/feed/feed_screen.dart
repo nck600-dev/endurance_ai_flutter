@@ -30,15 +30,11 @@ class _FeedScreenState extends State<FeedScreen> {
     });
   }
 
-  Future<void> _handleSync([int? overrideDays]) async {
+  Future<void> _handleSync() async {
     if (_syncing) return;
-    final targetDays = overrideDays ?? _selectedDays;
-    setState(() {
-      _selectedDays = targetDays;
-      _syncing = true;
-    });
+    setState(() => _syncing = true);
     try {
-      final msg = await StravaService.syncActivities(days: targetDays);
+      final msg = await StravaService.syncActivities(days: _selectedDays);
       await _loadCache();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -142,100 +138,117 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
-  Widget _buildRangeChip(String label, int days) {
-    final selected = _selectedDays == days;
-    return ChoiceChip(
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-          color: selected ? Colors.deepOrange : Colors.black87,
-        ),
+  Widget _buildSegmentedRange() {
+    const options = [
+      (label: '1個月', days: 30),
+      (label: '半年', days: 180),
+      (label: '1年', days: 365),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade200,
+        borderRadius: BorderRadius.circular(8),
       ),
-      selected: selected,
-      selectedColor: Colors.deepOrange.withValues(alpha: 0.14),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      onSelected: _syncing
-          ? null
-          : (_) {
-              setState(() => _selectedDays = days);
-            },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: options.map((opt) {
+          final active = _selectedDays == opt.days;
+          return GestureDetector(
+            onTap: _syncing ? null : () => setState(() => _selectedDays = opt.days),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: active ? Colors.white : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                boxShadow: active
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.06),
+                          blurRadius: 2,
+                          offset: const Offset(0, 1),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Text(
+                opt.label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.bold : FontWeight.w500,
+                  color: active ? Colors.deepOrange : Colors.grey.shade700,
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('運動動態', style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
       body: Column(
         children: [
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.grey.shade100,
+              color: Colors.grey.shade50,
               border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '已快取 ${_activities.length} 筆運動紀錄',
-                      style: TextStyle(fontSize: 13.5, color: Colors.grey.shade700),
-                    ),
-                    TextButton.icon(
-                      onPressed: _syncing ? null : () => _handleSync(),
-                      icon: _syncing
-                          ? const SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.sync, size: 18, color: Colors.deepOrange),
-                      label: Text(
-                        _syncing ? '同步中...' : '同步 Strava',
-                        style: const TextStyle(
-                          color: Colors.deepOrange,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
+                Text(
+                  '${_activities.length} 筆紀錄',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.grey.shade600,
+                  ),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Text('更新範圍：', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
-                    const SizedBox(width: 4),
-                    _buildRangeChip('1個月', 30),
-                    const SizedBox(width: 6),
-                    _buildRangeChip('半年', 180),
-                    const SizedBox(width: 6),
-                    _buildRangeChip('1年', 365),
-                  ],
+                const Spacer(),
+                _buildSegmentedRange(),
+                const SizedBox(width: 8),
+                SizedBox(
+                  height: 30,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _syncing ? null : _handleSync,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.deepOrange.withValues(alpha: 0.12),
+                      foregroundColor: Colors.deepOrange,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.sync, size: 15),
+                    label: Text(
+                      _syncing ? '同步中' : '同步',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
+          if (_syncing)
+            const LinearProgressIndicator(
+              minHeight: 2,
+              color: Colors.deepOrange,
+              backgroundColor: Colors.transparent,
+            ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _activities.isEmpty
                     ? Center(
                         child: Text(
-                          '尚無運動紀錄，請選擇範圍並點擊「同步 Strava」',
+                          '尚無運動紀錄，請選擇範圍並點擊「同步」',
                           style: TextStyle(color: Colors.grey.shade600),
                         ),
                       )
                     : RefreshIndicator(
-                        onRefresh: () => _handleSync(),
+                        onRefresh: _handleSync,
                         child: ListView.separated(
                           padding: const EdgeInsets.all(12),
                           itemCount: _activities.length,
