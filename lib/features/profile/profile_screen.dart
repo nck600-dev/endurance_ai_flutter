@@ -237,6 +237,7 @@ class StravaWebLoginPage extends StatefulWidget {
 class _StravaWebLoginPageState extends State<StravaWebLoginPage> {
   late final WebViewController _controller;
   bool _importing = false;
+  bool _fetchingOverlay = false;
 
   @override
   void initState() {
@@ -258,9 +259,13 @@ class _StravaWebLoginPageState extends State<StravaWebLoginPage> {
         NavigationDelegate(
           onPageFinished: (String url) async {
             if (url.contains('strava.com/dashboard') || url.contains('strava.com/athlete/training')) {
+              if (mounted) setState(() => _fetchingOverlay = true);
               await _controller.runJavaScript('''
                 Promise.all([1, 2, 3, 4].map(p =>
-                  fetch('/athlete/training_activities?page=' + p + '&per_page=50', { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+                  fetch('/athlete/training_activities?page=' + p + '&per_page=50', {
+                    credentials: 'include',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                  })
                     .then(r => r.json())
                     .catch(() => ({models: []}))
                 ))
@@ -283,7 +288,30 @@ class _StravaWebLoginPageState extends State<StravaWebLoginPage> {
       appBar: AppBar(
         title: const Text('登入 Strava 並自動匯入', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       ),
-      body: WebViewWidget(controller: _controller),
+      body: Stack(
+        children: [
+          WebViewWidget(controller: _controller),
+          if (_fetchingOverlay)
+            Container(
+              color: Colors.black54,
+              child: const Center(
+                child: Card(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircularProgressIndicator(color: Color(0xFFFC5200)),
+                        SizedBox(height: 14),
+                        Text('登入成功，正在匯入 Strava 運動紀錄...', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

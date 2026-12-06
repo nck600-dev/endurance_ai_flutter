@@ -10,10 +10,12 @@ class ActivityRecord {
   final String avgHr;
   final String maxHr;
   final String cadence;
+  final String calories;
   final String gearName;
   final String deviceName;
   final String description;
   final List<List<double>> latLngPoints;
+  final List<int> hrSeries;
 
   ActivityRecord({
     required this.id,
@@ -27,10 +29,12 @@ class ActivityRecord {
     this.avgHr = '',
     this.maxHr = '',
     this.cadence = '',
+    this.calories = '',
     this.gearName = '',
     this.deviceName = '',
     this.description = '',
     this.latLngPoints = const [],
+    this.hrSeries = const [],
   });
 
   static String cleanDescription(String raw) {
@@ -82,10 +86,12 @@ class ActivityRecord {
     String? avgHr,
     String? maxHr,
     String? cadence,
+    String? calories,
     String? gearName,
     String? deviceName,
     String? description,
     List<List<double>>? latLngPoints,
+    List<int>? hrSeries,
   }) {
     return ActivityRecord(
       id: id,
@@ -99,10 +105,12 @@ class ActivityRecord {
       avgHr: avgHr ?? this.avgHr,
       maxHr: maxHr ?? this.maxHr,
       cadence: cadence ?? this.cadence,
+      calories: calories ?? this.calories,
       gearName: gearName ?? this.gearName,
       deviceName: deviceName ?? this.deviceName,
       description: cleanDescription(description ?? this.description),
       latLngPoints: latLngPoints ?? this.latLngPoints,
+      hrSeries: hrSeries ?? this.hrSeries,
     );
   }
 
@@ -118,10 +126,12 @@ class ActivityRecord {
         'avgHr': avgHr,
         'maxHr': maxHr,
         'cadence': cadence,
+        'calories': calories,
         'gearName': gearName,
         'deviceName': deviceName,
         'description': cleanDescription(description),
         'latLngPoints': latLngPoints,
+        'hrSeries': hrSeries,
       };
 
   factory ActivityRecord.fromJson(Map<String, dynamic> json) {
@@ -131,6 +141,8 @@ class ActivityRecord {
         .where((e) => e.length >= 2)
         .map((e) => [(e[0] as num).toDouble(), (e[1] as num).toDouble()])
         .toList();
+    final rawHr = (json['hrSeries'] as List?) ?? [];
+    final hrs = rawHr.whereType<num>().map((e) => e.toInt()).toList();
     final distKm = (json['distKm'] as num?)?.toDouble() ?? 0.0;
     final timeMin = (json['timeMin'] as num?)?.toDouble() ?? 0.0;
     final name = (json['name'] ?? '未命名運動').toString();
@@ -151,10 +163,12 @@ class ActivityRecord {
       avgHr: (json['avgHr'] ?? '').toString(),
       maxHr: (json['maxHr'] ?? '').toString(),
       cadence: (json['cadence'] ?? '').toString(),
+      calories: (json['calories'] ?? '').toString(),
       gearName: (json['gearName'] ?? '').toString(),
       deviceName: (json['deviceName'] ?? '').toString(),
       description: cleanDescription((json['description'] ?? '').toString()),
       latLngPoints: pts,
+      hrSeries: hrs,
     );
   }
 }

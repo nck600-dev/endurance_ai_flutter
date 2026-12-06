@@ -36,8 +36,8 @@ class _FeedScreenState extends State<FeedScreen> {
   Future<void> _bgEnrichMissingMaps(List<ActivityRecord> list) async {
     int count = 0;
     for (final a in list) {
-      if (!mounted || count >= 10) break;
-      if (a.latLngPoints.isEmpty && !_enrichingIds.contains(a.id)) {
+      if (!mounted || count >= 12) break;
+      if ((a.latLngPoints.isEmpty || a.avgHr.isEmpty) && !_enrichingIds.contains(a.id)) {
         _enrichingIds.add(a.id);
         count++;
         final updated = await StravaService.enrichActivityDetail(a);
@@ -154,81 +154,87 @@ class _FeedScreenState extends State<FeedScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF3F3F5),
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    '${_activities.length} 筆紀錄',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade700,
-                    ),
+      body: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            top: 0,
+            child: StravaService.buildBackgroundBridge(),
+          ),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
                   ),
-                  const Spacer(),
-                  _buildSegmentedRange(),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    height: 30,
-                    child: FilledButton.tonalIcon(
-                      onPressed: _syncing ? null : _handleSync,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0x1FFC4C02),
-                        foregroundColor: const Color(0xFFFC4C02),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${_activities.length} 筆紀錄',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade700,
+                        ),
                       ),
-                      icon: const Icon(Icons.sync, size: 15),
-                      label: Text(
-                        _syncing ? '同步中' : '同步',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_syncing)
-              const LinearProgressIndicator(
-                minHeight: 2,
-                color: Color(0xFFFC4C02),
-                backgroundColor: Colors.transparent,
-              ),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _activities.isEmpty
-                      ? Center(
-                          child: Text(
-                            '尚無運動紀錄，請選擇範圍並點擊「同步」',
-                            style: TextStyle(color: Colors.grey.shade600),
+                      const Spacer(),
+                      _buildSegmentedRange(),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 30,
+                        child: FilledButton.tonalIcon(
+                          onPressed: _syncing ? null : _handleSync,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0x1FFC4C02),
+                            foregroundColor: const Color(0xFFFC4C02),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
-                        )
-                      : RefreshIndicator(
-                          color: const Color(0xFFFC4C02),
-                          onRefresh: _handleSync,
-                          child: ListView.separated(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            itemCount: _activities.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 8),
-                            itemBuilder: (ctx, i) {
-                              final a = _activities[i];
-                              return _buildStravaCard(a);
-                            },
+                          icon: const Icon(Icons.sync, size: 15),
+                          label: Text(
+                            _syncing ? '同步中' : '同步',
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
                           ),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_syncing)
+                  const LinearProgressIndicator(
+                    minHeight: 2,
+                    color: Color(0xFFFC4C02),
+                    backgroundColor: Colors.transparent,
+                  ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _activities.isEmpty
+                          ? Center(
+                              child: Text(
+                                '尚無運動紀錄，請先至「我」登入 Strava 並點擊「同步」',
+                                style: TextStyle(color: Colors.grey.shade600),
+                              ),
+                            )
+                          : RefreshIndicator(
+                              color: const Color(0xFFFC4C02),
+                              onRefresh: _handleSync,
+                              child: ListView.separated(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                itemCount: _activities.length,
+                                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                itemBuilder: (ctx, i) => _buildStravaCard(_activities[i]),
+                              ),
+                            ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -249,7 +255,6 @@ class _FeedScreenState extends State<FeedScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. 選手頭像與日期/裝置資訊列（Strava 頂部樣式）
               Row(
                 children: [
                   CircleAvatar(
@@ -283,8 +288,6 @@ class _FeedScreenState extends State<FeedScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-
-              // 2. 運動名稱標題
               Row(
                 children: [
                   Icon(
@@ -303,32 +306,19 @@ class _FeedScreenState extends State<FeedScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-
-              // 3. Strava 三欄數據列（距離 / 配速或均速 / 時間）
               Row(
                 children: [
                   Expanded(
-                    child: _statColumn(
-                      '距離',
-                      '${a.distKm.toStringAsFixed(2)} 公里',
-                    ),
+                    child: _statColumn('距離', '${a.distKm.toStringAsFixed(2)} 公里'),
                   ),
                   Expanded(
-                    child: _statColumn(
-                      a.isRide ? '均速' : '配速',
-                      a.paceOrSpeed,
-                    ),
+                    child: _statColumn(a.isRide ? '均速' : '配速', a.paceOrSpeed),
                   ),
                   Expanded(
-                    child: _statColumn(
-                      '時間',
-                      _formatDuration(a.timeMin),
-                    ),
+                    child: _statColumn('時間', _formatDuration(a.timeMin)),
                   ),
                 ],
               ),
-
-              // 4. 補充生理與爬升標籤（若有心率或爬升資料）
               if (a.avgHr.isNotEmpty || a.elevGain.isNotEmpty || a.cadence.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Wrap(
@@ -344,8 +334,6 @@ class _FeedScreenState extends State<FeedScreen> {
                   ],
                 ),
               ],
-
-              // 5. 活動備註摘要
               if (a.description.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
@@ -355,8 +343,6 @@ class _FeedScreenState extends State<FeedScreen> {
                   style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
                 ),
               ],
-
-              // 6. 內嵌 GPS 路線軌跡預覽圖
               if (a.latLngPoints.length >= 2) ...[
                 const SizedBox(height: 12),
                 ClipRRect(
@@ -383,10 +369,7 @@ class _FeedScreenState extends State<FeedScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
-        ),
+        Text(label, style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600)),
         const SizedBox(height: 2),
         Text(
           value,
@@ -495,7 +478,6 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. 大型可縮放 GPS 路線地圖
               if (_record.latLngPoints.length >= 2)
                 Container(
                   color: Colors.white,
@@ -519,7 +501,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                         color: Colors.grey.shade100,
                         child: Text(
-                          '雙指或滾輪可縮放檢視路線軌跡（共 ${_record.latLngPoints.length} 個 GPS 座標點）',
+                          '雙指或滾輪可縮放檢視路線軌跡（共 ${_record.latLngPoints.length} 個取樣座標點）',
                           style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
                         ),
                       ),
@@ -527,7 +509,6 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   ),
                 ),
 
-              // 2. 活動標題與選手基本資訊卡
               Container(
                 width: double.infinity,
                 color: Colors.white,
@@ -579,7 +560,6 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               ),
               const SizedBox(height: 10),
 
-              // 3. 核心運動指標網格（Strava 詳情頁六宮格）
               Container(
                 width: double.infinity,
                 color: Colors.white,
@@ -671,10 +651,10 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: _detailMetricBox(
-                            '運動類型',
-                            _record.isRide ? '公路車 / 單車' : '路跑',
-                            _record.isRide ? Icons.directions_bike : Icons.directions_run,
-                            accentColor,
+                            '消耗熱量',
+                            _record.calories.isNotEmpty ? _record.calories : '--',
+                            Icons.local_fire_department,
+                            Colors.orange.shade700,
                           ),
                         ),
                       ],
@@ -682,9 +662,43 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                   ],
                 ),
               ),
+
+              if (_record.hrSeries.length >= 2) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  color: Colors.white,
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            '心率變化曲線',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            '${_record.avgHr} / 最大 ${_record.maxHr}',
+                            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 120,
+                        width: double.infinity,
+                        child: CustomPaint(
+                          painter: _HrChartPainter(_record.hrSeries),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
 
-              // 4. 裝備與紀錄裝置資訊
               Container(
                 width: double.infinity,
                 color: Colors.white,
@@ -764,6 +778,61 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 }
 
+class _HrChartPainter extends CustomPainter {
+  final List<int> series;
+  _HrChartPainter(this.series);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (series.length < 2) return;
+    final minVal = series.reduce(math.min).toDouble() - 5;
+    final maxVal = series.reduce(math.max).toDouble() + 5;
+    final span = math.max(maxVal - minVal, 10.0);
+
+    final gridPaint = Paint()
+      ..color = Colors.grey.shade200
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, size.height * 0.25), Offset(size.width, size.height * 0.25), gridPaint);
+    canvas.drawLine(Offset(0, size.height * 0.5), Offset(size.width, size.height * 0.5), gridPaint);
+    canvas.drawLine(Offset(0, size.height * 0.75), Offset(size.width, size.height * 0.75), gridPaint);
+
+    final path = Path();
+    final fillPath = Path();
+    for (int i = 0; i < series.length; i++) {
+      final x = (i / (series.length - 1)) * size.width;
+      final norm = (series[i] - minVal) / span;
+      final y = size.height - (norm * (size.height - 16) + 8);
+      if (i == 0) {
+        path.moveTo(x, y);
+        fillPath.moveTo(x, size.height);
+        fillPath.lineTo(x, y);
+      } else {
+        path.lineTo(x, y);
+        fillPath.lineTo(x, y);
+      }
+    }
+    fillPath.lineTo(size.width, size.height);
+    fillPath.close();
+
+    canvas.drawPath(
+      fillPath,
+      Paint()..color = Colors.redAccent.withValues(alpha: 0.14),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = Colors.redAccent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _HrChartPainter oldDelegate) => oldDelegate.series != series;
+}
+
 class RouteMapPreview extends StatelessWidget {
   final List<List<double>> points;
   final Color strokeColor;
@@ -801,11 +870,9 @@ class _RouteMapPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. 仿 Strava 淺米灰地形圖底色
     final bgPaint = Paint()..color = const Color(0xFFECEAE2);
     canvas.drawRect(Offset.zero & size, bgPaint);
 
-    // 2. 繪製地圖經緯網格與街區紋理線
     final gridPaint = Paint()
       ..color = const Color(0xFFDFDDD3)
       ..strokeWidth = 1.0;
@@ -858,7 +925,6 @@ class _RouteMapPainter extends CustomPainter {
       path.lineTo(o.dx, o.dy);
     }
 
-    // 3. 軌跡外框描邊（提升辨識度）
     final casingPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
@@ -867,7 +933,6 @@ class _RouteMapPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, casingPaint);
 
-    // 4. Strava 橘 / 單車藍主軌跡線
     final routePaint = Paint()
       ..color = strokeColor
       ..style = PaintingStyle.stroke
@@ -876,7 +941,6 @@ class _RouteMapPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, routePaint);
 
-    // 5. 起點（綠點）與終點（黑紅點）標記
     final startPt = firstOffset;
     final endPt = toCanvas(points.last);
 
