@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../models/activity_record.dart';
-import '../../services/strava_service.dart';
+import 'package:endurance_ai_flutter/models/activity_record.dart';
+import 'package:endurance_ai_flutter/services/strava_service.dart';
 
 class CalendarScreen extends StatefulWidget {
   const CalendarScreen({super.key});
@@ -11,256 +11,376 @@ class CalendarScreen extends StatefulWidget {
 
 class _CalendarScreenState extends State<CalendarScreen> {
   DateTime _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
-  List<ActivityRecord> _allActivities = [];
-  String? _selectedDate;
+  List<ActivityRecord> _activities = [];
+  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadData();
   }
 
-  Future<void> _load() async {
+  @override
+  void didUpdateWidget(covariant CalendarScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
     final list = await StravaService.loadCachedActivities();
-    if (mounted) setState(() => _allActivities = list);
+    if (!mounted) return;
+    setState(() {
+      _activities = list;
+      _loading = false;
+    });
+  }
+
+  void _changeMonth(int delta) {
+    setState(() {
+      _focusedMonth = DateTime(_focusedMonth.year, _focusedMonth.month + delta, 1);
+    });
+    _loadData();
+  }
+
+  String _dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  void _showDayDetail(DateTime day, List<ActivityRecord> dayActs) {
+    if (dayActs.isEmpty) return;
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${day.year} 年 ${day.month} 月 ${day.day} 日 訓練明細',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            ...dayActs.map((a) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    a.isRide ? Icons.directions_bike : Icons.directions_run,
+                    color: a.isRide ? Colors.lightBlue : Colors.deepOrange,
+                  ),
+                  title: Text(a.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    '${a.distKm.toStringAsFixed(1)} km · ${a.timeMin.round()} 分 · ${a.paceOrSpeed}${a.avgHr.isNotEmpty ? " · ${a.avgHr}" : ""}',
+                  ),
+                )),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final year = _focusedMonth.year;
     final month = _focusedMonth.month;
-    final prefix = '$year-${month.toString().padLeft(2, '0')}';
+    final firstDay = DateTime(year, month, 1);
+    final lastDay = DateTime(year, month + 1, 0);
 
-    // 精準篩選當月全部快取紀錄並加總
-    final monthRecords = _allActivities.where((a) => a.date.startsWith(prefix)).toList();
-    double totalRunKm = 0.0;
-    double totalRideKm = 0.0;
-    for (final r in monthRecords) {
-      if (r.isRun) {
-        totalRunKm += r.distKm;
-      } else if (r.isRide) {
-        totalRideKm += r.distKm;
+    final byDate = <String, List<ActivityRecord>>{};
+    double monthRunKm = 0.0;
+    double monthRideKm = 0.0;
+
+    for (final a in _activities) {
+      byDate.putIfAbsent(a.date, () => []).add(a);
+      if (a.date.startsWith('$year-${month.toString().padLeft(2, '0')}-')) {
+        if (a.isRide) {
+          monthRideKm += a.distKm;
+        } else if (a.isRun) {
+          monthRunKm += a.distKm;
+        }
       }
     }
 
-    // 建構 Mon~Sun 週列
-    final firstDay = DateTime(year, month, 1);
-    final daysInMonth = DateTime(year, month + 1, 0).day;
-    final leadingEmpty = (firstDay.weekday - 1) % 7; // Mon=0 .. Sun=6
-    final cells = <DateTime?>[
-      ...List<DateTime?>.filled(leadingEmpty, null),
-      ...List.generate(daysInMonth, (i) => DateTime(year, month, i + 1)),
-    ];
-    while (cells.length % 7 != 0) {
-      cells.add(null);
-    }
-    final weekCount = cells.length ~/ 7;
+    final startOffset = firstDay.weekday - 1;
+    final totalCells = startOffset + lastDay.day;
+    final weekCount = (totalCells / 7).ceil();
+    final now = DateTime.now();
 
-    final selectedRecords = _selectedDate == null
-        ? <ActivityRecord>[]
-        : monthRecords.where((a) => a.date == _selectedDate).toList();
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(10),
-        children: [
-          // 月份切換列
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () => setState(() {
-                  _focusedMonth = DateTime(year, month - 1, 1);
-                  _selectedDate = null;
-                }),
-              ),
-              Text('$year 年 $month 月 訓練月報表', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-              IconButton(
-                icon: const Icon(Icons.chevron_right),
-                onPressed: () => setState(() {
-                  _focusedMonth = DateTime(year, month + 1, 1);
-                  _selectedDate = null;
-                }),
-              ),
-            ],
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('月報表', style: TextStyle(fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(
+            tooltip: '重新整理',
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadData,
           ),
-          // 星期標頭 + 週記
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            color: Colors.white,
-            child: Row(
-              children: [
-                ...['一', '二', '三', '四', '五', '六', '日'].map(
-                  (d) => Expanded(
-                    child: Center(
-                      child: Text(d, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.chevron_left),
+                          onPressed: () => _changeMonth(-1),
+                        ),
+                        Text(
+                          '$year 年 $month 月 訓練月報表',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.chevron_right),
+                          onPressed: () => _changeMonth(1),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(
-                  width: 68,
-                  child: Center(
-                    child: Text('週記', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFFFC5200))),
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade200,
+                      border: Border(
+                        top: BorderSide(color: Colors.grey.shade300),
+                        bottom: BorderSide(color: Colors.grey.shade300),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        ...['一', '二', '三', '四', '五', '六', '日'].map(
+                          (d) => Expanded(
+                            flex: 10,
+                            child: Center(
+                              child: Text(
+                                d,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Expanded(
+                          flex: 13,
+                          child: Center(
+                            child: Text(
+                              '週記',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Colors.deepOrange,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          // 每一週列
-          ...List.generate(weekCount, (w) {
-            final weekDays = cells.sublist(w * 7, w * 7 + 7);
-            double weekRun = 0.0;
-            double weekRide = 0.0;
+                  ...List.generate(weekCount, (w) {
+                    double weekRunKm = 0.0;
+                    double weekRideKm = 0.0;
 
-            for (final d in weekDays) {
-              if (d == null) continue;
-              final dStr = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-              for (final r in monthRecords.where((a) => a.date == dStr)) {
-                if (r.isRun) weekRun += r.distKm;
-                if (r.isRide) weekRide += r.distKm;
-              }
-            }
+                    final dayWidgets = List.generate(7, (dow) {
+                      final dayNum = w * 7 + dow - startOffset + 1;
+                      if (dayNum < 1 || dayNum > lastDay.day) {
+                        return const Expanded(flex: 10, child: SizedBox(height: 62));
+                      }
 
-            return Container(
-              height: 58,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-              ),
-              child: Row(
-                children: [
-                  ...weekDays.map((d) {
-                    if (d == null) return const Expanded(child: SizedBox());
-                    final dStr = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-                    final dayRecs = monthRecords.where((a) => a.date == dStr).toList();
-                    final hasRun = dayRecs.any((r) => r.isRun);
-                    final hasRide = dayRecs.any((r) => r.isRide);
-                    final isSel = _selectedDate == dStr;
+                      final dayDate = DateTime(year, month, dayNum);
+                      final acts = byDate[_dateKey(dayDate)] ?? [];
+                      double dayRunKm = 0.0;
+                      double dayRideKm = 0.0;
+                      for (final a in acts) {
+                        if (a.isRide) {
+                          dayRideKm += a.distKm;
+                        } else if (a.isRun) {
+                          dayRunKm += a.distKm;
+                        }
+                      }
+                      weekRunKm += dayRunKm;
+                      weekRideKm += dayRideKm;
 
-                    return Expanded(
-                      child: InkWell(
-                        onTap: dayRecs.isEmpty ? null : () => setState(() => _selectedDate = dStr),
-                        child: Container(
-                          color: isSel ? const Color(0xFFFC5200).withValues(alpha: 0.15) : null,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text('${d.day}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 3),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
+                      final isToday = now.year == dayDate.year &&
+                          now.month == dayDate.month &&
+                          now.day == dayDate.day;
+
+                      return Expanded(
+                        flex: 10,
+                        child: InkWell(
+                          onTap: acts.isEmpty ? null : () => _showDayDetail(dayDate, acts),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 62),
+                            padding: const EdgeInsets.symmetric(horizontal: 1.5, vertical: 5),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '$dayNum',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: isToday ? FontWeight.bold : FontWeight.w600,
+                                    color: isToday ? Colors.deepOrange : Colors.black87,
+                                  ),
+                                ),
+                                if (dayRunKm > 0) ...[
+                                  const SizedBox(height: 2),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.directions_run, size: 11, color: Colors.deepOrange),
+                                        const SizedBox(width: 1),
+                                        Text(
+                                          '${dayRunKm.toStringAsFixed(1)}k',
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                if (dayRideKm > 0) ...[
+                                  const SizedBox(height: 1.5),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.directions_bike, size: 11, color: Colors.lightBlue),
+                                        const SizedBox(width: 1),
+                                        Text(
+                                          '${dayRideKm.toStringAsFixed(1)}k',
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    });
+
+                    return Container(
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
+                      ),
+                      child: Row(
+                        children: [
+                          ...dayWidgets,
+                          Expanded(
+                            flex: 13,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (hasRun) const Icon(Icons.directions_run, size: 13, color: Color(0xFFFC5200)),
-                                  if (hasRide) const Icon(Icons.directions_bike, size: 13, color: Color(0xFF0284C7)),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.directions_run, size: 12, color: Colors.deepOrange),
+                                        const SizedBox(width: 2),
+                                        Text(
+                                          '${weekRunKm.toStringAsFixed(1)}k',
+                                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.directions_bike, size: 12, color: Colors.lightBlue),
+                                        const SizedBox(width: 2),
+                                        Text(
+                                          '${weekRideKm.toStringAsFixed(1)}k',
+                                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 16),
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(Icons.directions_run, size: 28, color: Colors.deepOrange),
+                              const SizedBox(width: 10),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('本月跑步總計', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                                  Text(
+                                    '${monthRunKm.toStringAsFixed(1)} km',
+                                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                                  ),
                                 ],
                               ),
                             ],
                           ),
                         ),
-                      ),
-                    );
-                  }),
-                  // 右側週記（純向量圖示 + 公里數）
-                  Container(
-                    width: 68,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    color: const Color(0xFFF9FAFB),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.directions_run, size: 12, color: Color(0xFFFC5200)),
-                            const SizedBox(width: 2),
-                            Expanded(
-                              child: Text(
-                                '${weekRun.toStringAsFixed(1)}k',
-                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
-                                overflow: TextOverflow.ellipsis,
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(Icons.directions_bike, size: 28, color: Colors.lightBlue),
+                              const SizedBox(width: 10),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('本月單車總計', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                                  Text(
+                                    '${monthRideKm.toStringAsFixed(1)} km',
+                                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            const Icon(Icons.directions_bike, size: 12, color: Color(0xFF0284C7)),
-                            const SizedBox(width: 2),
-                            Expanded(
-                              child: Text(
-                                '${weekRide.toStringAsFixed(1)}k',
-                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ],
               ),
-            );
-          }),
-          const SizedBox(height: 12),
-          // 底部本月精準總計卡片
-          Card(
-            color: Colors.white,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.directions_run, color: Color(0xFFFC5200), size: 22),
-                      const SizedBox(width: 6),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('本月跑步總計', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                          Text('${totalRunKm.toStringAsFixed(1)} km', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-                        ],
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      const Icon(Icons.directions_bike, color: Color(0xFF0284C7), size: 22),
-                      const SizedBox(width: 6),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('本月單車總計', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                          Text('${totalRideKm.toStringAsFixed(1)} km', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
             ),
-          ),
-          if (selectedRecords.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('$_selectedDate 訓練明細', style: const TextStyle(fontWeight: FontWeight.bold)),
-            ...selectedRecords.map(
-              (r) => Card(
-                color: Colors.white,
-                child: ListTile(
-                  leading: Icon(r.isRide ? Icons.directions_bike : Icons.directions_run, color: const Color(0xFFFC5200)),
-                  title: Text(r.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('${r.distKm} km · ${r.timeMin.round()} 分 · ${r.paceOrSpeed}'),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
